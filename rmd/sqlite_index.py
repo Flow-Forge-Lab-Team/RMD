@@ -15,17 +15,11 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS rmd_spaces (space TEXT PRIMARY KEY, dimensions INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rmd_passages (
     revision INTEGER PRIMARY KEY AUTOINCREMENT, collection TEXT NOT NULL, source_id TEXT NOT NULL,
-    text TEXT NOT NULL, timestamp REAL NOT NULL, status TEXT NOT NULL, space TEXT, vector TEXT,
-    embedding_version INTEGER NOT NULL DEFAULT 0, unit BLOB, unit_version INTEGER,
-    UNIQUE (collection, source_id)
+    text TEXT NOT NULL, timestamp REAL NOT NULL, status TEXT NOT NULL, space TEXT, vector BLOB,
+    embedding_version INTEGER NOT NULL DEFAULT 0, UNIQUE (collection, source_id)
 );
 CREATE INDEX IF NOT EXISTS rmd_active_revisions ON rmd_passages (collection, status, revision);
 """
-_UPGRADE_COLUMNS = (
-    ("embedding_version", "INTEGER NOT NULL DEFAULT 0"),
-    ("unit", "BLOB"),
-    ("unit_version", "INTEGER"),
-)
 
 
 class RevisionConflict(Exception):
@@ -64,13 +58,28 @@ class SQLiteIndex:
     def __init__(self, path: str | Path):
         self._db = sqlite3.connect(path)
         try:
-            self._db.executescript(_SCHEMA)
-            with self._db:
-                self._db.execute("BEGIN IMMEDIATE")
-                cols = {row[1] for row in self._db.execute("PRAGMA table_info(rmd_passages)")}
-                for col, spec in _UPGRADE_COLUMNS:
-                    if col not in cols:
-                        self._db.execute(f"ALTER TABLE rmd_passages ADD COLUMN {col} {spec}")
+            if self._db.execute("PRAGMA user_version").fetchone()[0] < 1:
+                self._db.executescript(_SCHEMA)
+                with self._db:
+                    self._db.execute("BEGIN IMMEDIATE")
+                    if self._db.execute("PRAGMA user_version").fetchone()[0] < 1:
+                        cols = {row[1] for row in self._db.execute("PRAGMA table_info(rmd_passages)")}
+                        if "embedding_version" not in cols:
+                            self._db.execute(
+                                "ALTER TABLE rmd_passages ADD COLUMN embedding_version INTEGER NOT NULL DEFAULT 0"
+                            )
+                        legacy = self._db.execute(
+                            "SELECT revision, space, vector FROM rmd_passages WHERE typeof(vector) = 'text'"
+                        ).fetchall()
+                        if legacy:
+                            self._db.executemany(
+                                "UPDATE rmd_passages SET vector = ? WHERE revision = ?",
+                                [
+                                    (_doubles(Embedding(space, tuple(json.loads(vec)))._unit()).tobytes(), rev)
+                                    for rev, space, vec in legacy
+                                ],
+                            )
+                        self._db.execute("PRAGMA user_version = 1")
         except Exception:
             self.close()
             raise
@@ -109,20 +118,18 @@ class SQLiteIndex:
             raise ValueError("Text and status must be strings")
         if not math.isfinite(timestamp):
             raise ValueError("Timestamp must be finite")
-        space = vector = unit = unit_version = None
+        space = vector = None
         with self._db:
             if expected_revision is not None:
                 self._require_revision(key, expected_revision)
             if embedding is not None:
                 self._check_space(embedding.space, len(embedding.values), register=True)
-                space, vector, unit, unit_version = (
-                    embedding.space, json.dumps(embedding.values), _doubles(embedding._unit()).tobytes(), 0
-                )
+                space, vector = embedding.space, _doubles(embedding._unit()).tobytes()
             return self._db.execute(
                 "INSERT OR REPLACE INTO rmd_passages "
-                "(collection, source_id, text, timestamp, status, space, vector, unit, unit_version) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (*key, text, timestamp, status, space, vector, unit, unit_version),
+                "(collection, source_id, text, timestamp, status, space, vector) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (*key, text, timestamp, status, space, vector),
             ).lastrowid
 
     def embed(
@@ -165,12 +172,10 @@ class SQLiteIndex:
                 self._check_space(space, dim, register=False)
                 updated = 0
                 for rev, (sid, ver) in snapshots.items():
-                    emb = vectors[rev]
                     updated += db.execute(
-                        "UPDATE rmd_passages SET space = ?, vector = ?, unit = ?, "
-                        "embedding_version = embedding_version + 1, unit_version = embedding_version + 1 "
+                        "UPDATE rmd_passages SET space = ?, vector = ?, embedding_version = embedding_version + 1 "
                         "WHERE collection = ? AND source_id = ? AND revision = ? AND status = 'active' AND embedding_version = ?",
-                        (space, json.dumps(emb.values), _doubles(emb._unit()).tobytes(), collection, sid, rev, ver),
+                        (space, _doubles(vectors[rev]._unit()).tobytes(), collection, sid, rev, ver),
                     ).rowcount
                 if updated:
                     self._check_space(space, dim, register=True)
@@ -205,10 +210,7 @@ class SQLiteIndex:
         unit = query_embedding._unit() if query_embedding is not None else ()
         qblob = _doubles(unit).tobytes() if unit else b""
         size = len(qblob)
-        expr = (
-            "CASE WHEN space = ? THEN CASE WHEN unit_version = embedding_version THEN unit ELSE vector END END"
-            if space is not None else "NULL"
-        )
+        expr = "CASE WHEN space = ? THEN vector END" if space is not None else "NULL"
         params: list[object] = [space, collection] if space is not None else [collection]
         indexed = allowed is not None and len(allowed) <= min(
             self._db.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 2, 512
@@ -229,12 +231,10 @@ class SQLiteIndex:
                     continue
                 if raw is None:
                     sim = 0.0
-                elif type(raw) is bytes:
-                    if len(raw) != size:
+                else:
+                    if type(raw) is not bytes or len(raw) != size:
                         raise ValueError("Embedding dimensions must match")
                     sim = 1.0 if raw == qblob else _cosine(unit, _doubles(raw))
-                else:
-                    sim = _cosine(unit, Embedding(space, tuple(json.loads(raw)))._unit())
                 yield Candidate((sid, rev, text, ts), text, ts, sim)
 
         return [Hit(collection, *row) for row in rank(query, scored(), recency=recency, min_similarity=min_similarity)]

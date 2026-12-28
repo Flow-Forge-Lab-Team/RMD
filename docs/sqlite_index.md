@@ -87,12 +87,11 @@ if the text is identical.
 Each callback runs outside a database transaction. A successful batch
 replaces the previous vectors without changing passage revisions. RMD skips
 writes if the passage was replaced, deleted or embedded by another call in
-the meantime. Opening an older index adds an `embedding_version` counter, an
-active-revision index and versioned binary unit-vector columns (`unit`,
-`unit_version`) so even a vector changed and then restored counts as a
-competing write, while JSON vectors remain populated for downgrade safety.
-Rows written or re-embedded by an older build automatically fall back to JSON
-decoding on search. The return value counts vectors saved.
+the meantime. Opening an older index adds an `embedding_version` counter if
+missing, creates the active-revision index, migrates legacy JSON vectors in
+place to little-endian float64 unit-vector BLOBs and sets `PRAGMA user_version`
+to `1`. The migration is one-way; take a backup before upgrading if you may
+need to roll back to an older build. The return value counts vectors saved.
 
 Raise an exception to refuse a batch or report an outage. Callback failures
 propagate and invalid responses raise `ValueError`. The failed batch writes
@@ -109,13 +108,12 @@ Run `python3 -m examples.sqlite_search_time` from the checkout. The
 5,000 passages sharing a synthetic 384-dimensional vector. It reports the
 median of five searches for one eligible ID and for the full collection.
 Indexing time is excluded. Compare the same script and Python build on the
-same hardware. The full scan computes exact cosine similarity for every
-eligible vector in the query space. Newly written vectors cache a float64
-unit vector alongside the original JSON, avoiding repeated JSON decoding
-and normalization. This adds eight bytes per dimension before SQLite page
-overhead and increases write cost. Opening an existing file does not
-backfill older rows. Those rows still use the original search calculation.
-These timings do not measure retrieval quality.
+same hardware. The full scan computes exact cosine similarity for every eligible vector in
+the query space. Stored vectors use little-endian float64 unit-vector BLOBs
+instead of JSON text, cutting storage size, write cost and search latency by
+avoiding JSON serialization, decoding and repeated normalization. Opening an
+older database migrates legacy JSON vectors in place once. These timings do
+not measure retrieval quality.
 
 ### Scale and correctness
 
