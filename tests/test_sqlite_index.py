@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from rmd import Embedding, Hit, RevisionConflict, SQLiteIndex, match
+from rmd import Embedding, Hit, RevisionConflict, SQLiteIndex, rank
 
 
 class SQLiteIndexTests(unittest.TestCase):
@@ -32,30 +32,35 @@ class SQLiteIndexTests(unittest.TestCase):
             other.search("tools", "saw")
 
     def test_scope_before_matching(self):
-        for collection, key, status in [
-            ("tools", "a", "active"),
-            ("Tools", "a", "active"),
-            ("tools", "b", "inactive"),
-            ("tools", "c", "active"),
+        angled = Embedding("demo", (3, 4))
+        for collection, key, status, vec in [
+            ("tools", "a", "active", angled),
+            ("tools", "d", "active", self.vector),
+            ("Tools", "a", "active", self.vector),
+            ("tools", "b", "inactive", self.vector),
+            ("tools", "c", "active", self.vector),
         ]:
-            self.index.put(collection, key, "saw", embedding=self.vector, status=status)
+            self.index.put(collection, key, f"saw {key}", embedding=vec, status=status)
         seen = []
 
-        def capture(query, vector, rows, **kwargs):
+        def capture(query, rows, **kwargs):
             seen.extend(rows)
-            return match(query, vector, seen, **kwargs)
+            return rank(query, seen, **kwargs)
 
-        with patch("rmd.sqlite_index.match", capture):
+        with patch("rmd.sqlite_index.rank", capture):
             hits = self.index.search(
-                "tools", "saw", eligible_ids=iter(["a", "b"]), query_embedding=self.vector
+                "tools", "saw", eligible_ids=iter(["a", "b", "d"]), query_embedding=self.vector
             )
-        self.assertEqual([(item.source_id, emb) for item, emb in seen], [(hits[0], self.vector)])
-        self.assertEqual((hits[0].collection, hits[0].source_id), ("tools", "a"))
+        self.assertEqual([item.source_id[0] for item in seen], ["a", "d"])
+        self.assertAlmostEqual(seen[0].similarity, 0.6)
+        self.assertEqual(seen[1].similarity, 1.0)
+        self.assertEqual([(h.collection, h.source_id) for h in hits], [("tools", "d"), ("tools", "a")])
         self.index.remove("tools", "a")
         self.assertEqual(self.index.search("Tools", "saw")[0].source_id, "a")
 
     def test_small_selection_only_decodes_eligible_rows(self):
-        self.index.put("tools", "outside", "excluded", embedding=self.vector)
+        for i in range(40):
+            self.index.put("tools", f"outside-{i}", f"excluded {i}", embedding=self.vector)
         self.index.put("tools", "a", "saw")
         decoded = []
 
@@ -67,6 +72,55 @@ class SQLiteIndexTests(unittest.TestCase):
         hits = self.index.search("tools", "saw", eligible_ids=["a"], query_embedding=self.vector)
         self.assertEqual([h.source_id for h in hits], ["a"])
         self.assertEqual(decoded, [b"a", b"saw"])
+
+    def test_old_schema_and_downgrade_writes_stay_accurate(self):
+        legacy_path = self.path.with_name("legacy.db")
+        db = sqlite3.connect(legacy_path)
+        with db:
+            db.executescript("""
+                CREATE TABLE rmd_spaces (space TEXT PRIMARY KEY, dimensions INTEGER NOT NULL);
+                CREATE TABLE rmd_passages (
+                    revision INTEGER PRIMARY KEY AUTOINCREMENT, collection TEXT NOT NULL,
+                    source_id TEXT NOT NULL, text TEXT NOT NULL, timestamp REAL NOT NULL,
+                    status TEXT NOT NULL, space TEXT, vector TEXT,
+                    embedding_version INTEGER NOT NULL DEFAULT 0, UNIQUE (collection, source_id)
+                );
+                INSERT INTO rmd_spaces VALUES ('demo', 2);
+                INSERT INTO rmd_passages VALUES (1, 'tools', 'legacy', 'bike guide', 0, 'active', 'demo', '[1, 0]', 0);
+            """)
+        db.close()
+        with SQLiteIndex(legacy_path) as index:
+            hits = index.search("tools", "unrelated", query_embedding=self.vector)
+            self.assertEqual([h.source_id for h in hits], ["legacy"])
+            with self.assertRaises(ValueError):
+                index.search("tools", "", query_embedding=Embedding("demo", (1,)))
+            rev = index.put("tools", "fresh", "lamp guide", embedding=Embedding("demo", (3, 4)))
+            stored = index._db.execute(
+                "SELECT vector, unit_version, embedding_version FROM rmd_passages WHERE revision = ?",
+                (rev,),
+            ).fetchone()
+            self.assertEqual(stored, ("[3, 4]", 0, 0))
+            with index._db:
+                index._db.execute(
+                    "UPDATE rmd_passages SET vector = '[0, 1]', embedding_version = embedding_version + 1 WHERE revision = ?",
+                    (rev,),
+                )
+            self.assertEqual(
+                [h.source_id for h in index.search("tools", "unrelated", query_embedding=self.vector)],
+                ["legacy"],
+            )
+            self.assertEqual(
+                [h.source_id for h in index.search("tools", "unrelated", query_embedding=Embedding("demo", (0, 1)))],
+                ["fresh"],
+            )
+
+    def test_negative_zero_and_scaled_vectors_hit_unit_cutoff(self):
+        self.index.put("tools", "a", "chair", embedding=Embedding("demo", (1.0, 1.0, -0.0)))
+        self.index.put("tools", "b", "desk", embedding=Embedding("demo", (2.0, 2.0, 0.0)))
+        self.index.put("tools", "c", "table", embedding=Embedding("demo", (1.0, -1.0, 0.0)))
+        query = Embedding("demo", (1.0, 1.0, 0.0))
+        hits = self.index.search("tools", "other", query_embedding=query, min_similarity=1)
+        self.assertEqual([h.source_id for h in hits], ["a", "b"])
 
     def test_selection_order_duplicates_and_parameter_limit(self):
         keys = ["z", "a", "x') OR 1=1 --", "é"]
@@ -84,6 +138,27 @@ class SQLiteIndexTests(unittest.TestCase):
                 )
                 self.assertEqual([h.source_id for h in hits], [h.source_id for h in expected])
                 self.assertEqual([h.source_id for h in hits], keys)
+
+    def test_adapted_sqlite_ids_cannot_expand_eligibility(self):
+        class Key(str):
+            def __conform__(self, protocol):
+                if protocol is sqlite3.PrepareProtocol:
+                    return self.lower()
+
+        self.index.put("tools", "a", "saw", embedding=self.vector)
+        for ids in ([Key("A")], [Key("A"), *map(str, range(513))]):
+            with self.subTest(size=len(ids)):
+                hits = self.index.search("tools", "saw", eligible_ids=ids, query_embedding=self.vector)
+                self.assertEqual(hits, [])
+
+        self.index.put("tools", "A", "saw", embedding=self.vector)
+        self.index._db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 6)
+        for size in (1, 4, 5, 6):
+            ids = [Key("A"), *map(str, range(size - 1))]
+            for vector in (None, self.vector):
+                with self.subTest(size=size, vector=vector):
+                    hits = self.index.search("tools", "saw", eligible_ids=ids, query_embedding=vector)
+                    self.assertEqual([hit.source_id for hit in hits], ["A"])
 
     def test_restrictions(self):
         self.index.put("tools", "a", "saw", embedding=self.vector)

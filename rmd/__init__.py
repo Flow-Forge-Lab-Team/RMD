@@ -4,17 +4,6 @@ from .ranking import Candidate, rank, tokens
 from .sqlite_index import Hit, RevisionConflict, SQLiteIndex
 
 __all__ = [
-    "Abstention",
-    "Candidate",
-    "DecisionFunction",
-    "Embedding",
-    "Evidence",
-    "Hit",
-    "Recommendation",
-    "RevisionConflict",
-    "SQLiteIndex",
-    "decide",
-    "match",
-    "rank",
-    "tokens",
+    "Abstention", "Candidate", "DecisionFunction", "Embedding", "Evidence", "Hit",
+    "Recommendation", "RevisionConflict", "SQLiteIndex", "decide", "match", "rank", "tokens",
 ]

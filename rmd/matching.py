@@ -1,8 +1,11 @@
 import math
+import operator
 from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from .ranking import Candidate, Source, rank
+
+_EPS = 4 * math.ulp(1.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,38 +27,40 @@ class Embedding:
 
     def _unit(self) -> tuple[float, ...]:
         scale = max(map(abs, self.values))
-        scaled = tuple(x / scale for x in self.values)
+        scaled = [x / scale for x in self.values]
         norm = math.hypot(*scaled)
-        return tuple(x / norm for x in scaled)
+        return tuple(x / norm + 0.0 for x in scaled)
+
+
+def _cosine(unit: tuple[float, ...], other) -> float:
+    if len(unit) != len(other):
+        raise ValueError("Embedding dimensions must match")
+    dot = 1.0 if type(other) is tuple and unit == other else math.fsum(map(operator.mul, unit, other))
+    return max(-1.0, min(1.0, dot)) if abs(dot) > _EPS else 0.0
+
+
+def _check_min_similarity(value: float) -> None:
+    if type(value) not in (int, float) or not 0 <= value <= 1:
+        raise ValueError("Minimum cosine similarity must be between zero and one")
 
 
 def match(
-    query: str,
-    query_embedding: Embedding | None,
+    query: str, query_embedding: Embedding | None,
     candidates: Iterable[tuple[Candidate[Source], Embedding | None]],
-    *,
-    recency: bool = True,
-    min_similarity: float = 0,
-    distinct_texts: Iterable[str] | None = None,
+    *, recency: bool = True, min_similarity: float = 0, distinct_texts: Iterable[str] | None = None,
 ) -> list[Source]:
-    if type(min_similarity) not in (int, float) or not 0 <= min_similarity <= 1:
-        raise ValueError("Minimum cosine similarity must be between zero and one")
+    _check_min_similarity(min_similarity)
     unit = query_embedding._unit() if query_embedding is not None else ()
 
     def scored():
         for item, embedding in candidates:
-            similarity = 0.0
+            sim = 0.0
             if query_embedding is not None and embedding is not None:
                 if query_embedding.space != embedding.space:
                     raise ValueError("Embedding spaces must match")
-                if len(unit) != len(embedding.values):
-                    raise ValueError("Embedding dimensions must match")
-                other = embedding._unit()
-                dot = 1.0 if unit == other else math.fsum(a * b for a, b in zip(unit, other))
-                if abs(dot) > 4 * math.ulp(1.0):
-                    similarity = max(-1.0, min(1.0, dot))
-            yield replace(item, similarity=similarity)
+                sim = _cosine(unit, embedding._unit())
+            yield Candidate(
+                item.source_id, item.text, item.timestamp, sim, item.keyword_score, item.name_match
+            )
 
-    return rank(
-        query, scored(), recency=recency, min_similarity=min_similarity, distinct_texts=distinct_texts
-    )
+    return rank(query, scored(), recency=recency, min_similarity=min_similarity, distinct_texts=distinct_texts)

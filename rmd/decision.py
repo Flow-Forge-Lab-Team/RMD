@@ -25,51 +25,37 @@ class Abstention:
 DecisionFunction = Callable[[str, tuple[Evidence, ...], date], object]
 
 
-def _validate(result: object, eligible: set[str]) -> Recommendation | Abstention:
-    invalid = Abstention("invalid_decision")
-    if type(result) is not dict:
-        return invalid
-    choice = result.get("recommendation")
-    if type(choice) is not str:
-        return invalid
-    if choice == "abstain" and result.keys() == {"recommendation"}:
-        return Abstention("declined")
-    if choice not in ("answer", "clarify") or result.keys() != {"recommendation", "supporting_ids"}:
-        return invalid
-    ids = result["supporting_ids"]
-    if type(ids) is not list or not ids or len(ids) > len(eligible):
-        return invalid
-    if any(type(key) is not str or key not in eligible for key in ids):
-        return invalid
-    if len(set(ids)) != len(ids):
-        return invalid
-    return Recommendation(choice, tuple(ids))
-
-
 def decide(
-    query: str,
-    evidence: Iterable[Evidence],
-    *,
-    as_of: date,
-    decision_fn: DecisionFunction | None = None,
+    query: str, evidence: Iterable[Evidence], *, as_of: date, decision_fn: DecisionFunction | None = None
 ) -> Recommendation | Abstention:
     if decision_fn is None:
         return Abstention("unavailable")
-    selected = []
-    eligible = set()
+    selected: dict[str, Evidence] = {}
     for item in evidence:
         if item.effective_from is not None and item.effective_from > as_of:
             continue
-        if type(item.source_id) is not str or not item.source_id.strip() or item.source_id in eligible:
+        if type(item.source_id) is not str or not item.source_id.strip() or item.source_id in selected:
             raise ValueError("Evidence requires unique, nonblank string IDs")
         if not item.text.strip():
             raise ValueError("Evidence requires nonblank text")
-        selected.append(item)
-        eligible.add(item.source_id)
+        selected[item.source_id] = item
     if not selected:
         return Abstention("no_evidence")
     try:
-        result = decision_fn(query, tuple(selected), as_of)
+        result = decision_fn(query, tuple(selected.values()), as_of)
     except Exception:
         return Abstention("unavailable")
-    return _validate(result, eligible)
+    if type(result) is not dict or type(choice := result.get("recommendation")) is not str:
+        return Abstention("invalid_decision")
+    if choice == "abstain" and result.keys() == {"recommendation"}:
+        return Abstention("declined")
+    ids = result.get("supporting_ids")
+    if (
+        choice in ("answer", "clarify")
+        and result.keys() == {"recommendation", "supporting_ids"}
+        and type(ids) is list and 0 < len(ids) <= len(selected)
+        and all(type(key) is str and key in selected for key in ids)
+        and len(set(ids)) == len(ids)
+    ):
+        return Recommendation(choice, tuple(ids))
+    return Abstention("invalid_decision")
