@@ -8,6 +8,7 @@ from typing import Generic, TypeVar
 
 Source = TypeVar("Source")
 _TOKEN = re.compile(r"[^\W_]+(?:[./-][^\W_]+)*")
+_REFERENCE = re.compile(r"\w+(?:[./-]\w+)*")
 _SEP = re.compile(r"[./-]")
 
 
@@ -37,6 +38,11 @@ def tokens(text: str) -> set[str]:
     return out
 
 
+def _check_reference(reference: str | None) -> None:
+    if reference is not None and (not isinstance(reference, str) or not _REFERENCE.fullmatch(reference)):
+        raise ValueError("Expected a single complete reference")
+
+
 def _offer(pool: dict, text: str, entry: tuple) -> None:
     current = pool.get(text)
     if current is None or entry[0] > current[0]:
@@ -48,9 +54,11 @@ def _offer(pool: dict, text: str, entry: tuple) -> None:
 def rank(
     query: str, candidates: Iterable[Candidate[Source]],
     *, recency: bool = True, min_similarity: float = 0, distinct_texts: Iterable[str] | None = None,
+    required_reference: str | None = None,
 ) -> list[Source]:
     if type(min_similarity) not in (int, float) or not 0 <= min_similarity < math.inf:
         raise ValueError("Minimum similarity must be finite and nonnegative")
+    _check_reference(required_reference)
     terms = tokens(query)
     numeric_terms = {term for term in terms if any(map(str.isdigit, term))}
     code_terms = {term for term in numeric_terms if "-" in term}
@@ -59,6 +67,8 @@ def rank(
     observed: set[str] = set()
 
     for pos, item in enumerate(candidates):
+        if required_reference is not None and required_reference not in _REFERENCE.findall(item.text):
+            continue
         if distinct_texts is None and terms:
             observed.add(item.text)
         time_key = (item.timestamp,) if recency else ()
