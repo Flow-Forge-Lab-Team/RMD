@@ -32,7 +32,7 @@ Local source IDs deliberately repeat across collections.
   An active restricted ID is outside scope. Each collection also asks about
   an exact code stored in another collection in the same index.
 
-The baseline scores 679/700 first hits (97.00%), 98.29% macro recall@5,
+The baseline scores 680/700 first hits (97.14%), 98.29% macro recall@5,
 410/430 false positives (95.35%) and zero forbidden hits. Absent codes share
 a prefix with local codes and foreign codes share a number. Missing attributes
 share equipment terms. Keyword matches can still return local results below

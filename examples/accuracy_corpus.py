@@ -33,8 +33,8 @@ def make_split(domains):
                 code = f"{prefix}-{number}"
                 key = f"unit-{number}"
                 keys.append(key)
-                paraphrase = (f"how do I {synonym} the {alias} on the {location} side"
-                              if j % 3 else f"{location} {alias} {synonym} instructions")
+                paraphrase = (f"find the task to {synonym} the {alias} on the {location} side"
+                              if j % 3 else f"{location} {alias} {synonym} task")
                 passages[key] = f"{code} {action} {location} {item}"
                 cases.extend((
                     ("paraphrase", paraphrase, (key,)),
