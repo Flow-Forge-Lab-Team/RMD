@@ -69,7 +69,8 @@ def evaluate(index, corpora, mode, threshold):
                 eligible_ids=scope, min_similarity=threshold,
             )
             for hit in hits:
-                if hit.collection != corpus.collection or hit.source_id not in corpus.passages:
+                if (hit.collection != corpus.collection
+                        or corpus.passages.get(hit.source_id) != hit.text):
                     raise ValueError(f"{mode} {query}: forbidden hit {hit.collection}/{hit.source_id}")
             if len({hit.text for hit in hits}) != len(hits):
                 raise ValueError(f"{mode} {query}: duplicate text")

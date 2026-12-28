@@ -50,9 +50,16 @@ class RetrievalEvalTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, f"forbidden hit {collection}/{key}"):
                 bench.evaluate(index, bench.EVALUATION, "hybrid", 0.6)
 
+    def test_reused_id_cannot_hide_cross_collection_text(self):
+        index = Mock()
+        text = bench.EVALUATION[1].passages["route"]
+        index.search.return_value = [Hit("harbor", "route", 1, text, 0)]
+        with self.assertRaisesRegex(ValueError, "forbidden hit harbor/route"):
+            bench.evaluate(index, bench.EVALUATION, "hybrid", 0.6)
+
     def test_duplicate_text(self):
         index = Mock()
-        index.search.return_value = [Hit("harbor", key, 1, "same", 0) for key in ("original", "copy")]
+        index.search.return_value = [Hit("harbor", key, 1, "Stow spare anchor", 0) for key in ("original", "copy")]
         with self.assertRaisesRegex(ValueError, "duplicate text"):
             bench.evaluate(index, bench.EVALUATION, "keyword", 0)
 

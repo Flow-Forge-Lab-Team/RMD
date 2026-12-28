@@ -66,14 +66,15 @@ python3 -m unittest discover -s tests
 
 The command compares its output with the [expected report](../examples/retrieval_eval.txt)
 and exits nonzero on drift. The [synthetic corpus](../examples/retrieval_corpus.py)
-has 13 calibration queries in the depot and 38 held-out queries across the harbor
+has 13 calibration queries in the depot and 38 queries held out from threshold calibration across the harbor
 and summit. Each evaluation collection has 21 eligible passages, including
 similar distractors and an identical pair. The newest copy represents the pair.
 Each collection also has an archived instruction in scope and an active private
 record outside scope. The two evaluation collections reuse IDs such as `route`
 with different meanings. Every mode searches the same collection and ID list
 for each query, independent of relevance. Any wrong collection, archived or
-out-of-scope ID anywhere in the results fails immediately, as does repeated text.
+out-of-scope ID anywhere in the results fails immediately. Each hit must match
+the expected text for its collection and ID. Repeated text also fails.
 
 The [runner](../examples/retrieval_eval.py) uses in-memory SQLite with recency
 enabled. Keyword search omits the query vector. Semantic-only search supplies
