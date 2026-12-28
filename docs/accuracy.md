@@ -67,3 +67,42 @@ use hand-written synonyms and may have hash collisions. The scores describe
 this fixture and its mix of negatives. They cannot establish production
 thresholds, real-world model quality or whether a downstream system would
 answer correctly.
+
+## Calibrate hybrid search
+
+Run `python3 -m examples.calibrate` with the toy embeddings, or supply a
+deterministic local function returning an `Embedding` for each text.
+
+```python
+from examples.calibrate import report
+
+def compare(local_embed):
+    print(report(local_embed))
+```
+
+The [experiment](../examples/calibrate.py) caches each embedding for one run.
+It chooses settings on the 226 calibration queries before indexing the
+evaluation domains. It reports five runs on the same 1,130 held-out queries.
+
+1. **Hybrid with semantic calibration** chooses a cosine cutoff using only
+   semantic results, maximizing first-hit accuracy minus the false-positive
+   rate. Ties prefer the lower cutoff. The evaluation restores keyword search.
+2. **Require references** adds a literal filter for the first uppercase
+   letter prefix followed by a hyphen and digits in the query. This rule
+   reflects the fixture's known identifier syntax. It never reads labels to
+   select a reference. Applications should supply their own identifier rules.
+3. **Full lexical coverage** also requires every distinct query word for
+   ordinary keyword matches. A semantic match can still qualify independently.
+4. **Hybrid calibration** searches the cosine and coverage grid with reference
+   filtering. Reject settings that reduce aggregate calibration first hits or
+   macro recall relative to step 2. Minimize false positives, breaking ties
+   by higher first hits, then higher recall, then lower cosine and coverage.
+5. **Rerank by overlap** stably sorts the previous top five by the count of
+   shared query tokens. This can change first hits while keeping the result
+   set unchanged. It runs only in the example.
+
+Check individual families for regressions. Calibration floors do not guarantee
+held-out performance. A passage about the right item can still lack the
+requested attribute. A retrieval hit alone cannot establish that an answer
+is supported. Recalibrate for each embedding space, and keep a separate
+evaluation set when changing the search strategy.
