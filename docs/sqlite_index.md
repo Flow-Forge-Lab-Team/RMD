@@ -40,18 +40,21 @@ Pass an explicit mapping of eligible source IDs to revisions from `put` or
 before calling `embed`. Search access alone may be insufficient.
 
 ```python
-revision = index.put("workshop", "guide", "Fix a bike")
+from rmd import Embedding, SQLiteIndex
 
 def synthetic(texts):
     return {key: Embedding("demo-v1", (1, 0)) for key in texts}
 
-written = index.embed(
-    "workshop",
-    eligible={"guide": revision},
-    space="demo-v1",
-    callback=synthetic,
-    batch_size=8,
-)
+with SQLiteIndex(":memory:") as index:
+    revision = index.put("workshop", "guide", "Fix a bike")
+    written = index.embed(
+        "workshop",
+        eligible={"guide": revision},
+        space="demo-v1",
+        callback=synthetic,
+        batch_size=8,
+    )
+    assert written == 1
 ```
 
 The callback receives a dictionary mapping integer revisions to passage text.

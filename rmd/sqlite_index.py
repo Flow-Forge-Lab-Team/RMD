@@ -85,7 +85,7 @@ class SQLiteIndex:
         with self._db:
             if embedding is not None:
                 space = embedding.space
-                self._register_space(space, len(embedding.values))
+                self._check_space(space, len(embedding.values), register=True)
                 vector = json.dumps(embedding.values)
             cursor = self._db.execute(
                 """INSERT OR REPLACE INTO rmd_passages
@@ -95,14 +95,15 @@ class SQLiteIndex:
             )
             return cursor.lastrowid
 
-    def _register_space(self, space: str, dimensions: int) -> None:
-        self._db.execute(
-            "INSERT OR IGNORE INTO rmd_spaces VALUES (?, ?)", (space, dimensions)
-        )
-        stored, = self._db.execute(
+    def _check_space(self, space: str, dimensions: int, *, register: bool) -> None:
+        if register:
+            self._db.execute(
+                "INSERT OR IGNORE INTO rmd_spaces VALUES (?, ?)", (space, dimensions)
+            )
+        stored = self._db.execute(
             "SELECT dimensions FROM rmd_spaces WHERE space = ?", (space,)
         ).fetchone()
-        if stored != dimensions:
+        if stored is not None and stored[0] != dimensions:
             raise ValueError("Embedding dimensions must match")
 
     def embed(
@@ -167,8 +168,8 @@ class SQLiteIndex:
                     ).fetchone()
                     if current:
                         updates.append((space, json.dumps(vectors[revision].values), revision))
+                self._check_space(space, dimensions.pop(), register=bool(updates))
                 if updates:
-                    self._register_space(space, dimensions.pop())
                     self._db.executemany(
                         """UPDATE rmd_passages SET space = ?, vector = ?,
                                   embedding_version = embedding_version + 1

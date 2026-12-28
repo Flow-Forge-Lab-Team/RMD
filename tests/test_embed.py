@@ -116,6 +116,26 @@ class EmbedTests(unittest.TestCase):
         self.assertEqual(self.embed(change), 1)
         self.assertEqual(self.semantic(), ["d"])
 
+    def test_stale_batch_checks_dimensions_without_registering_a_new_space(self):
+        self.other.put("tools", "existing", "drill", embedding=self.vector)
+
+        def remove(texts):
+            self.other.remove("tools", "a")
+            self.other.remove("tools", "b")
+            return dict.fromkeys(texts, Embedding("demo", (1,)))
+
+        with self.assertRaises(ValueError):
+            self.embed(remove)
+        revision = self.index.put("tools", "a", "saw")
+
+        def discard(texts):
+            self.other.remove("tools", "a")
+            return {revision: Embedding("fresh", (1,))}
+
+        written = self.index.embed("tools", eligible={"a": revision}, space="fresh", callback=discard)
+        self.assertEqual(written, 0)
+        self.index.put("tools", "b", "hammer", embedding=Embedding("fresh", (1, 0)))
+
     def test_competing_embedding_wins(self):
         winner = Embedding("other", (1,))
 
