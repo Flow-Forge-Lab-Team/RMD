@@ -38,6 +38,16 @@ class ThresholdTests(unittest.TestCase):
             hits = index.search("test", "bike", query_embedding=query, min_similarity=0.61)
             self.assertEqual([hit.source_id for hit in hits], ["b"])
 
+    def test_unit_cutoff_includes_identical_directions(self):
+        vector = Embedding("v1", (1, 1))
+        scaled = Embedding("v1", (2, 2))
+        rows = [(Candidate("a", "chair"), vector), (Candidate("b", "desk"), scaled)]
+        self.assertEqual(match("other", vector, rows, min_similarity=1), ["a", "b"])
+        with SQLiteIndex(":memory:") as index:
+            index.put("test", "a", "chair", embedding=vector)
+            hits = index.search("test", "other", query_embedding=vector, min_similarity=1)
+            self.assertEqual([hit.source_id for hit in hits], ["a"])
+
     def test_invalid_even_when_no_candidates(self):
         for value in (float("nan"), float("inf"), -0.1, True, None, "0.1"):
             with self.subTest(value=value), self.assertRaises(ValueError):

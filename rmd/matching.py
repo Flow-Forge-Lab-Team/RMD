@@ -50,7 +50,8 @@ def match(
                     raise ValueError("Embedding spaces must match")
                 if len(unit) != len(embedding.values):
                     raise ValueError("Embedding dimensions must match")
-                dot = math.fsum(a * b for a, b in zip(unit, embedding._unit()))
+                other = embedding._unit()
+                dot = 1.0 if unit == other else math.fsum(a * b for a, b in zip(unit, other))
                 if abs(dot) > 4 * math.ulp(1.0):
                     similarity = max(-1.0, min(1.0, dot))
             yield replace(item, similarity=similarity)
