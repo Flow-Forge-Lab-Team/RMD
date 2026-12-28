@@ -2,11 +2,27 @@
 
 **Retrieve, Match, Decide**
 
-RMD searches an AI agent’s memory and offers optional advice on whether the evidence supports an answer. Use a [local SQLite index](docs/sqlite_index.md) or [your existing search system](docs/integration.md). It runs offline on Python 3.11 or newer with no runtime dependencies.
+RMD searches an AI agent’s memory and offers optional advice on whether the evidence supports an answer. Use a [local SQLite index](docs/sqlite_index.md) or [your existing search system](docs/integration.md#use-rmd-with-an-existing-store). It runs offline on Python 3.11 or newer with no runtime dependencies.
 
-## Try it
+## Quick start
 
-From a checkout, run `python -m pip install .` in a virtual environment or run this example at the repository root.
+From the repository root, run the [offline workshop example](examples/sqlite_index.py) with Python 3.11 or newer. No install, credentials or model download required.
+
+```sh
+python3 -m examples.sqlite_index
+```
+
+The example creates and reopens a temporary SQLite database. It embeds one approved revision locally and saves zero vectors on retry. Searching for “repair bicycle” finds parts by keyword. A synthetic query vector also finds “Fix a bike at bench 2”.
+
+The application revokes access to the parts record before passing evidence to a scripted adviser. Correcting the guide to bench 3 invalidates the old hit. Removing the guide leaves an empty search. The temporary directory is cleaned up on exit.
+
+## Choose an integration
+
+- **Start locally** with the [SQLite API and embedding batches](docs/sqlite_index.md). See the [integration guide](docs/integration.md) for installation, access checks, scan costs and rollback.
+- **Keep your search system** with the [existing-store example](docs/integration.md#use-rmd-with-an-existing-store). [Rank scored passages](#rank-scored-passages) or [match local vectors](#match-with-local-vectors) and [tune the cutoff](#tune-semantic-matches).
+- **Evaluate results** with the [offline quality check](docs/offline_quality.md) and review the [optional decision API](docs/decision.md).
+
+## Rank scored passages
 
 ```python
 from rmd import Candidate, rank
