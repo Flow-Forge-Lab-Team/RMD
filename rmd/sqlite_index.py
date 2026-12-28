@@ -1,12 +1,35 @@
+from array import array
 import json
 import math
 import sqlite3
+import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .matching import Embedding, match
-from .ranking import Candidate
+from .matching import Embedding, _check_min_similarity, _cosine
+from .ranking import Candidate, rank
+
+_BIG = sys.byteorder == "big"
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS rmd_spaces (space TEXT PRIMARY KEY, dimensions INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS rmd_passages (
+    revision INTEGER PRIMARY KEY AUTOINCREMENT, collection TEXT NOT NULL, source_id TEXT NOT NULL,
+    text TEXT NOT NULL, timestamp REAL NOT NULL, status TEXT NOT NULL, space TEXT, vector TEXT,
+    embedding_version INTEGER NOT NULL DEFAULT 0, unit BLOB, unit_version INTEGER,
+    UNIQUE (collection, source_id)
+);
+CREATE INDEX IF NOT EXISTS rmd_active_revisions ON rmd_passages (collection, status, revision);
+"""
+_UPGRADE_COLUMNS = (
+    ("embedding_version", "INTEGER NOT NULL DEFAULT 0"),
+    ("unit", "BLOB"),
+    ("unit_version", "INTEGER"),
+)
+
+
+class RevisionConflict(Exception):
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,44 +47,30 @@ def _key(value: str) -> str:
     return value
 
 
-def _validate_revision(revision: int) -> None:
-    if type(revision) is not int or not 0 < revision < 2**63:
+def _revision(value: int) -> int:
+    if type(value) is not int or not 0 < value < 2**63:
         raise ValueError("Invalid revision")
+    return value
 
 
-class RevisionConflict(Exception):
-    pass
+def _doubles(data) -> array:
+    buf = array("d", data)
+    if _BIG:
+        buf.byteswap()
+    return buf
 
 
 class SQLiteIndex:
     def __init__(self, path: str | Path):
         self._db = sqlite3.connect(path)
         try:
-            self._db.executescript("""
-                CREATE TABLE IF NOT EXISTS rmd_spaces (
-                    space TEXT PRIMARY KEY,
-                    dimensions INTEGER NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS rmd_passages (
-                    revision INTEGER PRIMARY KEY AUTOINCREMENT,
-                    collection TEXT NOT NULL,
-                    source_id TEXT NOT NULL,
-                    text TEXT NOT NULL,
-                    timestamp REAL NOT NULL,
-                    status TEXT NOT NULL,
-                    space TEXT,
-                    vector TEXT,
-                    embedding_version INTEGER NOT NULL DEFAULT 0,
-                    UNIQUE (collection, source_id)
-                );
-            """)
+            self._db.executescript(_SCHEMA)
             with self._db:
                 self._db.execute("BEGIN IMMEDIATE")
-                columns = self._db.execute("PRAGMA table_info(rmd_passages)")
-                if "embedding_version" not in {row[1] for row in columns}:
-                    self._db.execute(
-                        "ALTER TABLE rmd_passages ADD COLUMN embedding_version INTEGER NOT NULL DEFAULT 0"
-                    )
+                cols = {row[1] for row in self._db.execute("PRAGMA table_info(rmd_passages)")}
+                for col, spec in _UPGRADE_COLUMNS:
+                    if col not in cols:
+                        self._db.execute(f"ALTER TABLE rmd_passages ADD COLUMN {col} {spec}")
         except Exception:
             self.close()
             raise
@@ -72,190 +81,160 @@ class SQLiteIndex:
     def __enter__(self):
         return self
 
-    def __exit__(self, exc_type, exc_value, traceback):
+    def __exit__(self, *args):
         self.close()
 
     def _require_revision(self, key: tuple[str, str], revision: int) -> None:
-        _validate_revision(revision)
+        _revision(revision)
         self._db.execute("BEGIN IMMEDIATE")
-        current = self._db.execute(
-            """SELECT 1 FROM rmd_passages
-               WHERE collection = ? AND source_id = ? AND revision = ?""",
+        if not self._db.execute(
+            "SELECT 1 FROM rmd_passages WHERE collection = ? AND source_id = ? AND revision = ?",
             (*key, revision),
-        ).fetchone()
-        if current is None:
+        ).fetchone():
             raise RevisionConflict("Passage is missing or has changed")
 
+    def _check_space(self, space: str, dimensions: int, *, register: bool) -> None:
+        if register:
+            self._db.execute("INSERT OR IGNORE INTO rmd_spaces VALUES (?, ?)", (space, dimensions))
+        stored = self._db.execute("SELECT dimensions FROM rmd_spaces WHERE space = ?", (space,)).fetchone()
+        if stored is not None and stored[0] != dimensions:
+            raise ValueError("Embedding dimensions must match")
+
     def put(
-        self,
-        collection: str,
-        source_id: str,
-        text: str,
-        *,
-        timestamp: float = 0,
-        status: str = "active",
-        embedding: Embedding | None = None,
-        expected_revision: int | None = None,
+        self, collection: str, source_id: str, text: str, *, timestamp: float = 0,
+        status: str = "active", embedding: Embedding | None = None, expected_revision: int | None = None,
     ) -> int:
         key = (_key(collection), _key(source_id))
         if not isinstance(text, str) or not isinstance(status, str):
             raise ValueError("Text and status must be strings")
         if not math.isfinite(timestamp):
             raise ValueError("Timestamp must be finite")
-        space = vector = None
+        space = vector = unit = unit_version = None
         with self._db:
             if expected_revision is not None:
                 self._require_revision(key, expected_revision)
             if embedding is not None:
-                space = embedding.space
-                self._check_space(space, len(embedding.values), register=True)
-                vector = json.dumps(embedding.values)
-            cursor = self._db.execute(
-                """INSERT OR REPLACE INTO rmd_passages
-                   (collection, source_id, text, timestamp, status, space, vector)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (*key, text, timestamp, status, space, vector),
-            )
-            return cursor.lastrowid
-
-    def _check_space(self, space: str, dimensions: int, *, register: bool) -> None:
-        if register:
-            self._db.execute(
-                "INSERT OR IGNORE INTO rmd_spaces VALUES (?, ?)", (space, dimensions)
-            )
-        stored = self._db.execute(
-            "SELECT dimensions FROM rmd_spaces WHERE space = ?", (space,)
-        ).fetchone()
-        if stored is not None and stored[0] != dimensions:
-            raise ValueError("Embedding dimensions must match")
+                self._check_space(embedding.space, len(embedding.values), register=True)
+                space, vector, unit, unit_version = (
+                    embedding.space, json.dumps(embedding.values), _doubles(embedding._unit()).tobytes(), 0
+                )
+            return self._db.execute(
+                "INSERT OR REPLACE INTO rmd_passages "
+                "(collection, source_id, text, timestamp, status, space, vector, unit, unit_version) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (*key, text, timestamp, status, space, vector, unit, unit_version),
+            ).lastrowid
 
     def embed(
-        self,
-        collection: str,
-        *,
-        eligible: Mapping[str, int],
-        space: str,
-        callback: Callable[[dict[int, str]], Mapping[int, Embedding]],
-        batch_size: int = 32,
+        self, collection: str, *, eligible: Mapping[str, int], space: str,
+        callback: Callable[[dict[int, str]], Mapping[int, Embedding]], batch_size: int = 32,
     ) -> int:
         _key(collection)
-        if not isinstance(space, str) or not space.strip():
-            raise ValueError("Embedding space must be nonempty")
+        _key(space)
         if type(batch_size) is not int or batch_size < 1:
             raise ValueError("Batch size must be a positive integer")
         if not isinstance(eligible, Mapping):
             raise TypeError("Pass a mapping of source IDs to revisions")
-        selected = list(eligible.items())
-        for source_id, revision in selected:
-            _key(source_id)
-            _validate_revision(revision)
-
-        written = 0
+        selected = [(_key(sid), _revision(rev)) for sid, rev in eligible.items()]
+        db, written = self._db, 0
         for start in range(0, len(selected), batch_size):
-            texts = {}
-            snapshots = {}
-            for source_id, revision in selected[start:start + batch_size]:
-                row = self._db.execute(
-                    """SELECT text, embedding_version FROM rmd_passages
-                       WHERE collection = ? AND source_id = ? AND revision = ?
-                         AND status = 'active' AND space IS NOT ?""",
-                    (collection, source_id, revision, space),
+            texts, snapshots = {}, {}
+            for sid, rev in selected[start:start + batch_size]:
+                row = db.execute(
+                    "SELECT text, embedding_version FROM rmd_passages "
+                    "WHERE collection = ? AND source_id = ? AND revision = ? AND status = 'active' AND space IS NOT ?",
+                    (collection, sid, rev, space),
                 ).fetchone()
                 if row is not None:
-                    texts[revision] = row[0]
-                    snapshots[revision] = (source_id, row[1])
+                    texts[rev], snapshots[rev] = row[0], (sid, row[1])
             if not texts:
                 continue
             response = callback(texts)
-            if not isinstance(response, Mapping):
-                raise ValueError("Expected embeddings keyed by revision")
-            vectors = dict(response)
-            if vectors.keys() != snapshots.keys() or any(type(k) is not int for k in vectors):
-                raise ValueError("Embedding revisions must match the batch")
-            if any(not isinstance(v, Embedding) or v.space != space for v in vectors.values()):
-                raise ValueError("Expected embeddings in the requested space")
-            dimensions = {len(v.values) for v in vectors.values()}
-            if len(dimensions) != 1:
+            vectors = dict(response) if isinstance(response, Mapping) else None
+            if (
+                vectors is None or vectors.keys() != snapshots.keys()
+                or any(type(k) is not int or not isinstance(v, Embedding) or v.space != space for k, v in vectors.items())
+            ):
+                raise ValueError("Expected embeddings for each batch revision in the requested space")
+            dims = {len(v.values) for v in vectors.values()}
+            if len(dims) != 1:
                 raise ValueError("Embedding dimensions must match")
-
-            with self._db:
-                self._db.execute("BEGIN IMMEDIATE")
-                updates = []
-                for revision, (source_id, version) in snapshots.items():
-                    current = self._db.execute(
-                        """SELECT 1 FROM rmd_passages
-                           WHERE collection = ? AND source_id = ? AND revision = ?
-                             AND status = 'active' AND embedding_version = ?""",
-                        (collection, source_id, revision, version),
-                    ).fetchone()
-                    if current:
-                        updates.append((space, json.dumps(vectors[revision].values), revision))
-                self._check_space(space, dimensions.pop(), register=bool(updates))
-                if updates:
-                    self._db.executemany(
-                        """UPDATE rmd_passages SET space = ?, vector = ?,
-                                  embedding_version = embedding_version + 1
-                           WHERE revision = ?""",
-                        updates,
-                    )
-                    written += len(updates)
+            dim = dims.pop()
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                self._check_space(space, dim, register=False)
+                updated = 0
+                for rev, (sid, ver) in snapshots.items():
+                    emb = vectors[rev]
+                    updated += db.execute(
+                        "UPDATE rmd_passages SET space = ?, vector = ?, unit = ?, "
+                        "embedding_version = embedding_version + 1, unit_version = embedding_version + 1 "
+                        "WHERE collection = ? AND source_id = ? AND revision = ? AND status = 'active' AND embedding_version = ?",
+                        (space, json.dumps(emb.values), _doubles(emb._unit()).tobytes(), collection, sid, rev, ver),
+                    ).rowcount
+                if updated:
+                    self._check_space(space, dim, register=True)
+                written += updated
         return written
 
-    def remove(
-        self, collection: str, source_id: str, *, expected_revision: int | None = None
-    ) -> None:
+    def remove(self, collection: str, source_id: str, *, expected_revision: int | None = None) -> None:
         key = (_key(collection), _key(source_id))
         with self._db:
             if expected_revision is not None:
                 self._require_revision(key, expected_revision)
-            self._db.execute(
-                "DELETE FROM rmd_passages WHERE collection = ? AND source_id = ?", key
-            )
+            self._db.execute("DELETE FROM rmd_passages WHERE collection = ? AND source_id = ?", key)
 
     def is_current(self, hit: Hit) -> bool:
-        return self._db.execute(
-            """SELECT 1 FROM rmd_passages
-               WHERE collection = ? AND source_id = ? AND revision = ? AND status = 'active'""",
+        return bool(self._db.execute(
+            "SELECT 1 FROM rmd_passages WHERE collection = ? AND source_id = ? AND revision = ? AND status = 'active'",
             (hit.collection, hit.source_id, hit.revision),
-        ).fetchone() is not None
+        ).fetchone())
 
     def search(
-        self,
-        collection: str,
-        query: str,
-        *,
-        query_embedding: Embedding | None = None,
-        eligible_ids: Iterable[str] | None = None,
-        recency: bool = True,
-        min_similarity: float = 0,
+        self, collection: str, query: str, *, query_embedding: Embedding | None = None,
+        eligible_ids: Iterable[str] | None = None, recency: bool = True, min_similarity: float = 0,
     ) -> list[Hit]:
         _key(collection)
         if isinstance(eligible_ids, (str, bytes)):
             raise TypeError("Pass an iterable of IDs, not a string")
         allowed = None if eligible_ids is None else set(map(_key, eligible_ids))
+        _check_min_similarity(min_similarity)
         if allowed is not None and not allowed:
-            return match(query, query_embedding, (), min_similarity=min_similarity)
+            return []
         space = query_embedding.space if query_embedding is not None else None
-        sql = """SELECT source_id, revision, text, timestamp,
-                        CASE WHEN space = ? THEN vector END
-                 FROM rmd_passages WHERE collection = ? AND status = 'active'"""
-        parameters = [space, collection]
-        if allowed is not None:
-            available = self._db.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - len(parameters)
-            if len(allowed) <= min(available, 512):
-                placeholders = ",".join("?" for _ in allowed)
-                sql += f" AND source_id IN ({placeholders})"
-                parameters.extend(allowed)
-        rows = self._db.execute(sql + " ORDER BY revision", parameters)
-
-        def candidates():
-            for source_id, revision, text, timestamp, vector in rows:
-                if allowed is not None and source_id not in allowed:
-                    continue
-                hit = Hit(collection, source_id, revision, text, timestamp)
-                embedding = Embedding(space, tuple(json.loads(vector))) if vector else None
-                yield Candidate(hit, text, timestamp), embedding
-
-        return match(
-            query, query_embedding, candidates(), recency=recency, min_similarity=min_similarity
+        unit = query_embedding._unit() if query_embedding is not None else ()
+        qblob = _doubles(unit).tobytes() if unit else b""
+        size = len(qblob)
+        expr = (
+            "CASE WHEN space = ? THEN CASE WHEN unit_version = embedding_version THEN unit ELSE vector END END"
+            if space is not None else "NULL"
         )
+        params: list[object] = [space, collection] if space is not None else [collection]
+        indexed = allowed is not None and len(allowed) <= min(
+            self._db.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - len(params), 512
+        )
+        if indexed:
+            clause = "+status = 'active' AND source_id IN (" + ",".join("?" * len(allowed)) + ") ORDER BY +revision"
+            params.extend(allowed)
+        else:
+            clause = "status = 'active' ORDER BY revision"
+        rows = self._db.execute(
+            f"SELECT source_id, revision, text, timestamp, {expr} FROM rmd_passages WHERE collection = ? AND {clause}",
+            params,
+        )
+
+        def scored():
+            for sid, rev, text, ts, raw in rows:
+                if allowed is not None and not indexed and sid not in allowed:
+                    continue
+                if raw is None:
+                    sim = 0.0
+                elif type(raw) is bytes:
+                    if len(raw) != size:
+                        raise ValueError("Embedding dimensions must match")
+                    sim = 1.0 if raw == qblob else _cosine(unit, _doubles(raw))
+                else:
+                    sim = _cosine(unit, Embedding(space, tuple(json.loads(raw)))._unit())
+                yield Candidate((sid, rev, text, ts), text, ts, sim)
+
+        return [Hit(collection, *row) for row in rank(query, scored(), recency=recency, min_similarity=min_similarity)]

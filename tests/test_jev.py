@@ -95,3 +95,14 @@ class JevTests(unittest.TestCase):
             transport = Mock(side_effect=error)
             self.assertEqual(advice(transport), Abstention("unavailable"))
             transport.assert_called_once()
+
+    def test_mutating_request_questions_cannot_admit_unknown_answers(self):
+        def mutate(request):
+            request["questions"]["extra"] = {"type": "choice", "instructions": "x", "criteria": {}}
+            return {
+                "recommendation": choice("answer"),
+                "e1": choice("answer"),
+                "extra": choice("answer"),
+            }
+
+        self.assertEqual(advice(mutate, [FIRST]), Abstention("invalid_decision"))

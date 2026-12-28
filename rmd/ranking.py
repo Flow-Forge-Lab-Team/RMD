@@ -7,9 +7,8 @@ from dataclasses import dataclass
 from typing import Generic, TypeVar
 
 Source = TypeVar("Source")
-_RESULT_COUNT = 5
-_WORD = re.compile(r"[^\W_]+")
-_COMPOUND = re.compile(r"[^\W_]+(?:[./-][^\W_]+)+")
+_TOKEN = re.compile(r"[^\W_]+(?:[./-][^\W_]+)*")
+_SEP = re.compile(r"[./-]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,113 +26,94 @@ class Candidate(Generic[Source]):
 
 
 def tokens(text: str) -> set[str]:
-    decomposed = unicodedata.normalize("NFD", text.casefold())
-    plain = "".join(filter(lambda char: not unicodedata.combining(char), decomposed))
-    return set(_WORD.findall(plain)).union(_COMPOUND.findall(plain))
+    plain = text.lower() if text.isascii() else "".join(
+        c for c in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(c)
+    )
+    found = _TOKEN.findall(plain)
+    out = set(found)
+    for token in found:
+        if "-" in token or "." in token or "/" in token:
+            out.update(_SEP.split(token))
+    return out
 
 
-class _Pool(Generic[Source]):
-    def __init__(self, capacity: int):
-        self.capacity = capacity
-        self.entries: dict[str, tuple[tuple, Candidate[Source]]] = {}
-
-    def offer(self, item: Candidate[Source], priority: tuple):
-        current = self.entries.get(item.text)
-        if current is not None and current[0] >= priority:
-            return
-        self.entries[item.text] = (priority, item)
-        if len(self.entries) > self.capacity:
-            weakest = min(self.entries, key=lambda key: self.entries[key][0])
-            del self.entries[weakest]
-
-    def ordered(self) -> list[Candidate[Source]]:
-        return [item for _, item in sorted(self.entries.values(), key=lambda e: e[0], reverse=True)]
-
-
-def _qualifying_terms(missing: set[str], corpus: Iterable[str]) -> set[str]:
-    numeric = {term for term in missing if any(map(str.isdigit, term))}
-    if numeric == missing:
-        return numeric
-    counts = Counter()
-    size = 0
-    for text in corpus:
-        size += 1
-        counts.update(tokens(text) & missing)
-    threshold = max(5, size // 100)
-    return numeric | {term for term in missing if counts[term] <= threshold}
+def _offer(pool: dict, text: str, entry: tuple) -> None:
+    current = pool.get(text)
+    if current is None or entry[0] > current[0]:
+        pool[text] = entry
+        if len(pool) > 5:
+            del pool[min(pool, key=lambda key: pool[key][0])]
 
 
 def rank(
-    query: str,
-    candidates: Iterable[Candidate[Source]],
-    *,
-    recency: bool = True,
-    min_similarity: float = 0,
-    distinct_texts: Iterable[str] | None = None,
+    query: str, candidates: Iterable[Candidate[Source]],
+    *, recency: bool = True, min_similarity: float = 0, distinct_texts: Iterable[str] | None = None,
 ) -> list[Source]:
     if type(min_similarity) not in (int, float) or not 0 <= min_similarity < math.inf:
         raise ValueError("Minimum similarity must be finite and nonnegative")
     terms = tokens(query)
-    names = _Pool[Source](1)
-    codes = _Pool[Source](_RESULT_COUNT)
-    meaning = _Pool[Source](_RESULT_COUNT)
-    lexical = _Pool[Source](_RESULT_COUNT)
-    strongest: dict[str, tuple[tuple, Candidate[Source]]] = {}
+    numeric_terms = {term for term in terms if any(map(str.isdigit, term))}
+    code_terms = {term for term in numeric_terms if "-" in term}
+    best_name: tuple[tuple, str, Source] | None = None
+    codes, meaning, lexical, strongest = {}, {}, {}, {}
     observed: set[str] = set()
 
-    for position, item in enumerate(candidates):
-        if distinct_texts is None:
+    for pos, item in enumerate(candidates):
+        if distinct_texts is None and terms:
             observed.add(item.text)
         time_key = (item.timestamp,) if recency else ()
         if item.similarity > 0 and item.similarity >= min_similarity:
             band = (round(item.similarity, 2),) if recency else ()
-            meaning.offer(item, (*band, *time_key, item.similarity, -position))
+            _offer(meaning, item.text, ((*band, *time_key, item.similarity, -pos), item.source_id))
+        if not terms:
+            continue
         overlap = terms & tokens(item.text)
         if not overlap:
             continue
-        numeric = {term for term in overlap if any(map(str.isdigit, term))}
-        priority = (len(numeric), len(overlap), *time_key, item.keyword_score, -position)
-        lexical.offer(item, priority)
+        priority = (len(overlap & numeric_terms), len(overlap), *time_key, item.keyword_score, -pos)
+        entry = (priority, item.source_id)
+        _offer(lexical, item.text, entry)
         for term in overlap:
             if term not in strongest or priority > strongest[term][0]:
-                strongest[term] = (priority, item)
-        if item.name_match:
-            names.offer(item, priority)
-        if any("-" in term for term in numeric):
-            codes.offer(item, priority)
+                strongest[term] = (priority, item.text, item.source_id)
+        if item.name_match and (best_name is None or priority > best_name[0]):
+            best_name = (priority, item.text, item.source_id)
+        if overlap & code_terms:
+            _offer(codes, item.text, entry)
 
-    chosen: dict[str, Source] = {}
-    for item in names.ordered():
-        chosen[item.text] = item.source_id
+    chosen: dict[str, Source] = {best_name[1]: best_name[2]} if best_name else {}
     protected = len(chosen)
-    for item in codes.ordered():
-        chosen.setdefault(item.text, item.source_id)
-        if len(chosen) == _RESULT_COUNT:
+    for pool in (codes, meaning, lexical):
+        if pool is lexical and len(chosen) == 5:
             break
-    for item in meaning.ordered():
-        if len(chosen) == _RESULT_COUNT:
-            break
-        chosen.setdefault(item.text, item.source_id)
-    if len(chosen) < _RESULT_COUNT:
-        for item in lexical.ordered():
-            chosen.setdefault(item.text, item.source_id)
-            if len(chosen) == _RESULT_COUNT:
+        for text, (_, source_id) in sorted(pool.items(), key=lambda e: e[1][0], reverse=True):
+            if len(chosen) == 5:
                 break
+            chosen.setdefault(text, source_id)
+    else:
         return list(chosen.values())
 
     coverage = {text: tokens(text) & terms for text in chosen}
     present = set().union(*coverage.values())
     missing = strongest.keys() - present
     if missing:
-        corpus = observed if distinct_texts is None else distinct_texts
-        important = _qualifying_terms(present | missing, corpus)
+        needed = present | missing
+        important = needed & numeric_terms
+        if important != needed:
+            counts: Counter[str] = Counter()
+            size = 0
+            for text in observed if distinct_texts is None else distinct_texts:
+                size += 1
+                counts.update(tokens(text) & needed)
+            important |= {term for term in needed if counts[term] <= max(5, size // 100)}
         wanted = important & missing
         if wanted:
-            _, extra = max((strongest[word] for word in wanted), key=lambda entry: entry[0])
+            _, extra_text, extra_id = max((strongest[w] for w in wanted), key=lambda e: e[0])
+            extra_tokens = tokens(extra_text)
             for victim in reversed(list(chosen)[protected:]):
-                retained = tokens(extra.text).union(*(v for k, v in coverage.items() if k != victim))
+                retained = extra_tokens.union(*(v for k, v in coverage.items() if k != victim))
                 if (important & present) <= retained:
                     del chosen[victim]
-                    chosen[extra.text] = extra.source_id
+                    chosen[extra_text] = extra_id
                     break
     return list(chosen.values())
