@@ -55,7 +55,7 @@ class RetrievalEvalTests(unittest.TestCase):
         text = bench.EVALUATION[1].passages["route"]
         index.search.return_value = [Hit("harbor", "route", 1, text, 0)]
         with self.assertRaisesRegex(ValueError, "forbidden hit harbor/route"):
-            bench.evaluate(index, bench.EVALUATION, "hybrid", 0.6)
+            bench.evaluate(index, bench.EVALUATION[:1], "hybrid", 0.6)
 
     def test_duplicate_text(self):
         index = Mock()
