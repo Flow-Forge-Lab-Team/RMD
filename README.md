@@ -44,6 +44,20 @@ Pair each eligible candidate with its embedding or `None`. Use a space label tha
 
 `match` replaces each similarity with cosine similarity for this query. Cosines within four binary64 machine epsilons of zero count as zero to avoid promoting orthogonal vectors through rounding. If either embedding is `None`, that candidate gets zero similarity and remains eligible for keyword matching. Pass `None` for the query embedding to use keywords alone. The original candidates stay unchanged. The same ranking rules, `recency` and `distinct_texts` options apply.
 
+## Tune semantic matches
+
+A weak positive similarity can outrank a keyword hit. Set `min_similarity` on `rank`, `match` or `SQLiteIndex.search` to require a minimum score before recency is considered. The default is zero. A semantic match must have a positive score at or above the cutoff. Lower scores still qualify for keyword and reference matches.
+
+Use a finite nonnegative cutoff in your own score units for `rank`. For cosine similarity in `match` and SQLite, use a value from zero to one. Compare candidate cutoffs on labelled queries for each embedding space. Check missed paraphrases as well as irrelevant matches.
+
+```python
+from rmd import Candidate, rank
+
+rows = [Candidate("weak", "Chair", similarity=0.01), Candidate("exact", "Bike")]
+assert rank("Bike", rows) == ["weak", "exact"]
+assert rank("Bike", rows, min_similarity=0.2) == ["exact"]
+```
+
 ## Decide with selected evidence
 
 For optional advice, pass selected passages to [`decide`](docs/decision.md). A caller-supplied function can recommend answering or asking for clarification with supporting IDs. Without a function, RMD abstains.

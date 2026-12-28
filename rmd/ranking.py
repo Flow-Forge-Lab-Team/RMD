@@ -68,8 +68,11 @@ def rank(
     candidates: Iterable[Candidate[Source]],
     *,
     recency: bool = True,
+    min_similarity: float = 0,
     distinct_texts: Iterable[str] | None = None,
 ) -> list[Source]:
+    if type(min_similarity) not in (int, float) or not 0 <= min_similarity < math.inf:
+        raise ValueError("Minimum similarity must be finite and nonnegative")
     terms = tokens(query)
     names = _Pool[Source](1)
     codes = _Pool[Source](_RESULT_COUNT)
@@ -82,7 +85,7 @@ def rank(
         if distinct_texts is None:
             observed.add(item.text)
         time_key = (item.timestamp,) if recency else ()
-        if item.similarity > 0:
+        if item.similarity > 0 and item.similarity >= min_similarity:
             band = (round(item.similarity, 2),) if recency else ()
             meaning.offer(item, (*band, *time_key, item.similarity, -position))
         overlap = terms & tokens(item.text)

@@ -35,8 +35,11 @@ def match(
     candidates: Iterable[tuple[Candidate[Source], Embedding | None]],
     *,
     recency: bool = True,
+    min_similarity: float = 0,
     distinct_texts: Iterable[str] | None = None,
 ) -> list[Source]:
+    if type(min_similarity) not in (int, float) or not 0 <= min_similarity <= 1:
+        raise ValueError("Minimum cosine similarity must be between zero and one")
     unit = query_embedding._unit() if query_embedding is not None else ()
 
     def scored():
@@ -52,4 +55,6 @@ def match(
                     similarity = max(-1.0, min(1.0, dot))
             yield replace(item, similarity=similarity)
 
-    return rank(query, scored(), recency=recency, distinct_texts=distinct_texts)
+    return rank(
+        query, scored(), recency=recency, min_similarity=min_similarity, distinct_texts=distinct_texts
+    )
