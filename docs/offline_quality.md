@@ -46,11 +46,11 @@ valid yet support an obsolete instruction.
 
 The script deliberately makes errors to exercise validation and scoring.
 These numbers measure neither provider quality nor the truth of generated prose.
-To score another local decision function against the same labels, run this
-from the checkout with your function bound to `my_decision`.
+To score another local decision function against the same labels, substitute
+it for `scripted` in the following example.
 
 ```python
-from examples.offline_quality import evaluate_decisions
+from examples.offline_quality import evaluate_decisions, scripted
 
-print(evaluate_decisions(my_decision))
+print(evaluate_decisions(scripted))
 ```
