@@ -106,3 +106,15 @@ class JevTests(unittest.TestCase):
             }
 
         self.assertEqual(advice(mutate, [FIRST]), Abstention("invalid_decision"))
+
+    def test_response_keys_follow_original_evidence_after_transport_cleanup(self):
+        def clear(request):
+            request["questions"].clear()
+            return {"recommendation": choice("answer"), "e1": choice("answer")}
+
+        def omit(request):
+            request["questions"].pop("e1")
+            return {"recommendation": choice("answer")}
+
+        self.assertEqual(advice(clear, [FIRST]), Recommendation("answer", ("dock-a",)))
+        self.assertEqual(advice(omit, [FIRST]), Abstention("invalid_decision"))
