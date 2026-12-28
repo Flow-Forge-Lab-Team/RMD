@@ -35,3 +35,5 @@ RMD calls `decision_fn(query, evidence, as_of)` once with a string, a tuple of f
 Both recommendations require a nonempty list of distinct IDs from the supplied tuple. Unknown IDs, extra fields (including generated answers or actions), other choices and malformed responses yield `Abstention("invalid_decision")`. An explicit abstention yields `Abstention("declined")`. An omitted function or callback exception yields `Abstention("unavailable")`. With a function but no eligible passages, RMD skips the call and returns `Abstention("no_evidence")`.
 
 RMD checks citation membership. The function judges meaning and conflicts. Review the cited evidence before relying on advice. Only supply trusted callbacks because they run in your process. RMD has no store or action interface and leaves ranked results available on every abstention.
+
+For Jev, see the [optional adapter and offline example](jev.md).

@@ -200,13 +200,14 @@ class SQLiteIndex:
         query_embedding: Embedding | None = None,
         eligible_ids: Iterable[str] | None = None,
         recency: bool = True,
+        min_similarity: float = 0,
     ) -> list[Hit]:
         _key(collection)
         if isinstance(eligible_ids, (str, bytes)):
             raise TypeError("Pass an iterable of IDs, not a string")
         allowed = None if eligible_ids is None else set(map(_key, eligible_ids))
         if allowed is not None and not allowed:
-            return []
+            return match(query, query_embedding, (), min_similarity=min_similarity)
         space = query_embedding.space if query_embedding is not None else None
         rows = self._db.execute(
             """SELECT source_id, revision, text, timestamp,
@@ -224,4 +225,6 @@ class SQLiteIndex:
                 embedding = Embedding(space, tuple(json.loads(vector))) if vector else None
                 yield Candidate(hit, text, timestamp), embedding
 
-        return match(query, query_embedding, candidates(), recency=recency)
+        return match(
+            query, query_embedding, candidates(), recency=recency, min_similarity=min_similarity
+        )
