@@ -12,7 +12,7 @@ private because it contains passage text and vectors.
   timestamps increasing with time. Each write replaces the entire passage,
   including its status and optional vector. Omitting the vector clears it.
 - `remove(collection, source_id)` deletes that passage if present.
-- `search(collection, query, *, query_embedding=None, eligible_ids=None, recency=True)`
+- `search(collection, query, *, query_embedding=None, eligible_ids=None, recency=True, min_similarity=0)`
   returns up to five immutable `Hit` objects with `collection`, `source_id`,
   `revision`, `text` and `timestamp`. Ties follow revision order, oldest first.
 - `is_current(hit)` checks whether that revision is still active in the same
