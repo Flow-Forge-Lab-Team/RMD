@@ -12,7 +12,7 @@ Run `python3 -m examples.sqlite_index` for a [temporary workshop index](../examp
 4. Before displaying text or building [decision evidence](decision.md), recheck permission for that use, the authoritative source version and `is_current(hit)` on the original index. Drop stale or revoked hits. The index checks revision and active status only. The host decides whether to act on advice.
 5. Call `remove` when retiring a passage. Treat this as logical deletion. Previously returned hits retain text, and database files, journals and backups may retain data. Apply the host's retention policy to each copy.
 
-Search scans active rows in the collection even with a small allowlist. The five-hit result limit does not bound the scan. Embedding batch size limits callback inputs per call, so bound total work by limiting approved revisions. Measure latency and memory on representative collection sizes. For larger searches, use the [existing-store path](#use-rmd-with-an-existing-store) to shortlist eligible passages first.
+Small ID selections use indexed lookups. Unrestricted and [large selections](sqlite_index.md) scan active rows in the collection. The five-hit result limit does not bound the scan. Embedding batch size limits callback inputs per call, so bound total work by limiting approved revisions. Measure latency and memory on representative collection sizes. For larger searches, use the [existing-store path](#use-rmd-with-an-existing-store) to shortlist eligible passages first.
 
 ## Upgrade and roll back
 
