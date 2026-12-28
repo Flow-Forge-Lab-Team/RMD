@@ -73,7 +73,7 @@ class SQLiteIndexTests(unittest.TestCase):
         self.assertEqual([h.source_id for h in hits], ["a"])
         self.assertEqual(decoded, [b"a", b"saw"])
 
-    def test_old_schema_and_downgrade_writes_stay_accurate(self):
+    def test_legacy_json_database_migrates_in_place(self):
         legacy_path = self.path.with_name("legacy.db")
         db = sqlite3.connect(legacy_path)
         with db:
@@ -86,33 +86,34 @@ class SQLiteIndexTests(unittest.TestCase):
                     embedding_version INTEGER NOT NULL DEFAULT 0, UNIQUE (collection, source_id)
                 );
                 INSERT INTO rmd_spaces VALUES ('demo', 2);
-                INSERT INTO rmd_passages VALUES (1, 'tools', 'legacy', 'bike guide', 0, 'active', 'demo', '[1, 0]', 0);
+                INSERT INTO rmd_passages VALUES (1, 'tools', 'legacy', 'bike guide', 0, 'active', 'demo', '[1, 0]', 2);
+                INSERT INTO rmd_passages VALUES (2, 'tools', 'angled', 'lamp guide', 0, 'active', 'demo', '[3, 4]', 0);
+                INSERT INTO rmd_passages VALUES (3, 'tools', 'old', 'old guide', 0, 'archived', 'demo', '[0, 1]', 1);
             """)
         db.close()
         with SQLiteIndex(legacy_path) as index:
+            self.assertEqual(index._db.execute("PRAGMA user_version").fetchone()[0], 2)
+            types = index._db.execute(
+                "SELECT revision, typeof(vector), embedding_version FROM rmd_passages ORDER BY revision"
+            ).fetchall()
+            self.assertEqual(types, [(1, "blob", 2), (2, "blob", 0), (3, "blob", 1)])
             hits = index.search("tools", "unrelated", query_embedding=self.vector)
-            self.assertEqual([h.source_id for h in hits], ["legacy"])
+            self.assertEqual([(h.source_id, h.revision) for h in hits], [("legacy", 1), ("angled", 2)])
             with self.assertRaises(ValueError):
                 index.search("tools", "", query_embedding=Embedding("demo", (1,)))
-            rev = index.put("tools", "fresh", "lamp guide", embedding=Embedding("demo", (3, 4)))
-            stored = index._db.execute(
-                "SELECT vector, unit_version, embedding_version FROM rmd_passages WHERE revision = ?",
-                (rev,),
-            ).fetchone()
-            self.assertEqual(stored, ("[3, 4]", 0, 0))
-            with index._db:
-                index._db.execute(
-                    "UPDATE rmd_passages SET vector = '[0, 1]', embedding_version = embedding_version + 1 WHERE revision = ?",
-                    (rev,),
-                )
-            self.assertEqual(
-                [h.source_id for h in index.search("tools", "unrelated", query_embedding=self.vector)],
-                ["legacy"],
-            )
-            self.assertEqual(
-                [h.source_id for h in index.search("tools", "unrelated", query_embedding=Embedding("demo", (0, 1)))],
-                ["fresh"],
-            )
+        with SQLiteIndex(legacy_path) as reopened:
+            hits = reopened.search("tools", "unrelated", query_embedding=Embedding("demo", (3, 4)), min_similarity=1)
+            self.assertEqual([h.source_id for h in hits], ["angled"])
+
+    def test_newer_format_is_left_untouched(self):
+        path = self.path.with_name("future.db")
+        db = sqlite3.connect(path)
+        self.addCleanup(db.close)
+        db.execute("PRAGMA user_version = 3")
+        with self.assertRaisesRegex(ValueError, "version"):
+            SQLiteIndex(path)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertEqual(db.execute("SELECT name FROM sqlite_master").fetchall(), [])
 
     def test_negative_zero_and_scaled_vectors_hit_unit_cutoff(self):
         self.index.put("tools", "a", "chair", embedding=Embedding("demo", (1.0, 1.0, -0.0)))

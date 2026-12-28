@@ -5,7 +5,8 @@ Run the [offline example](../examples/sqlite_index.py) from the repository root 
 
 Open a dedicated database with `with SQLiteIndex(path) as index:`. Each write
 commits independently. Leaving the block closes the connection. Keep the file
-private because it contains passage text and vectors.
+private because it contains passage text and vectors. Before opening an older
+file, read the [one-way upgrade instructions](#upgrade-an-existing-index).
 
 - `put(collection, source_id, text, *, timestamp=0, status="active", embedding=None, expected_revision=None)`
   returns a new integer revision. Use nonblank string keys and consistent finite
@@ -87,12 +88,7 @@ if the text is identical.
 Each callback runs outside a database transaction. A successful batch
 replaces the previous vectors without changing passage revisions. RMD skips
 writes if the passage was replaced, deleted or embedded by another call in
-the meantime. Opening an older index adds an `embedding_version` counter, an
-active-revision index and versioned binary unit-vector columns (`unit`,
-`unit_version`) so even a vector changed and then restored counts as a
-competing write, while JSON vectors remain populated for downgrade safety.
-Rows written or re-embedded by an older build automatically fall back to JSON
-decoding on search. The return value counts vectors saved.
+the meantime. The return value counts vectors saved.
 
 Raise an exception to refuse a batch or report an outage. Callback failures
 propagate and invalid responses raise `ValueError`. The failed batch writes
@@ -102,6 +98,29 @@ permissions and call `embed` again with the approved revisions. The caller
 controls provider choice, timeouts, retry policy and cost. RMD schedules no
 retries and cannot retract text already sent to a callback.
 
+## Upgrade an existing index
+
+Opening a dedicated RMD file upgrades it to format 2 automatically. **The
+upgrade is one-way.** Stop all readers and writers, close their connections,
+take a consistent backup and test the upgrade on a copy. Allow disk space
+for SQLite's transaction journal. Upgrade all processes before resuming
+access. To roll back, [restore the matching backup and previous build](integration.md#upgrade-and-roll-back).
+
+The first open takes a write lock and converts JSON embeddings to little-endian
+float64 unit vectors in batches of 64 rows. This uses the stored numbers and
+requires no model calls. It preserves passage revisions and embedding versions,
+clears obsolete cache values and keeps any existing binary vectors. All batches
+and the change to `PRAGMA user_version = 2` commit together. If conversion fails,
+the changes roll back. Correct the source of the error before retrying.
+
+Older readers cannot reliably interpret the new format. SQLite triggers
+reject attempts to insert or update JSON vectors with `sqlite3.IntegrityError`.
+They do not prevent vector-free writes or deletions. Never mix client versions.
+
+SQLite reuses freed pages internally. The file may keep its original size.
+To return space to the filesystem, schedule an optional `VACUUM` on the
+backed-up index during downtime with enough space for a temporary copy.
+
 ## Measure search time
 
 Run `python3 -m examples.sqlite_search_time` from the checkout. The
@@ -110,18 +129,14 @@ Run `python3 -m examples.sqlite_search_time` from the checkout. The
 median of five searches for one eligible ID and for the full collection.
 Indexing time is excluded. Compare the same script and Python build on the
 same hardware. The full scan computes exact cosine similarity for every
-eligible vector in the query space. Newly written vectors cache a float64
-unit vector alongside the original JSON, avoiding repeated JSON decoding
-and normalization. This adds eight bytes per dimension before SQLite page
-overhead and increases write cost. Opening an existing file does not
-backfill older rows. Those rows still use the original search calculation.
-These timings do not measure retrieval quality.
+eligible vector in the query space. Binary storage avoids JSON decoding
+and repeated normalization. These timings do not measure retrieval quality.
 
 ### Scale and correctness
 
 For distinct vectors, run the [scale benchmark](../examples/sqlite_scale.py)
 from the checkout in a fresh process per size. The 100,000-row run can use
-over 1.2 GB of temporary storage and take several minutes. Set `TMPDIR`
+hundreds of megabytes of temporary storage and take several minutes. Set `TMPDIR`
 to select the volume.
 
 ```sh
