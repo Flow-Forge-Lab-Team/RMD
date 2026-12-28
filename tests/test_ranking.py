@@ -89,6 +89,9 @@ class RankingTests(unittest.TestCase):
         rows = neighbors()[:-1] + [Candidate(4, "oak", similarity=0.8), Candidate(7, "fir")]
         self.assertEqual(rank("oak fir", rows), [0, 1, 2, 4, 7])
 
-    def test_no_reference_slot_is_available_for_rescue(self):
-        rows = [Candidate(i, f"RF-17 copy {i}") for i in range(5)] + [Candidate(42, "oak")]
-        self.assertEqual(rank("RF-17 oak", rows), list(range(5)))
+    def test_unique_reference_is_preserved_but_redundant_hit_can_yield(self):
+        rows = [Candidate(i, f"RF-{i}") for i in range(5)] + [Candidate(42, "oak")]
+        query = "RF-0 RF-1 RF-2 RF-3 RF-4 oak"
+        self.assertEqual(rank(query, rows), list(range(5)))
+        rows[4] = Candidate(4, "RF-3 copy")
+        self.assertEqual(rank(query, rows), [0, 1, 2, 3, 42])

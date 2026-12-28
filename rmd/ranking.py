@@ -100,17 +100,17 @@ def rank(
             codes.offer(item, priority)
 
     chosen: dict[str, Source] = {}
-    for pool in (names, codes):
-        for item in pool.ordered():
-            chosen.setdefault(item.text, item.source_id)
-            if len(chosen) == _RESULT_COUNT:
-                return list(chosen.values())
-
+    for item in names.ordered():
+        chosen[item.text] = item.source_id
     protected = len(chosen)
-    for item in meaning.ordered():
+    for item in codes.ordered():
         chosen.setdefault(item.text, item.source_id)
         if len(chosen) == _RESULT_COUNT:
             break
+    for item in meaning.ordered():
+        if len(chosen) == _RESULT_COUNT:
+            break
+        chosen.setdefault(item.text, item.source_id)
     if len(chosen) < _RESULT_COUNT:
         for item in lexical.ordered():
             chosen.setdefault(item.text, item.source_id)
