@@ -54,6 +54,37 @@ class SQLiteIndexTests(unittest.TestCase):
         self.index.remove("tools", "a")
         self.assertEqual(self.index.search("Tools", "saw")[0].source_id, "a")
 
+    def test_small_selection_only_decodes_eligible_rows(self):
+        self.index.put("tools", "outside", "excluded", embedding=self.vector)
+        self.index.put("tools", "a", "saw")
+        decoded = []
+
+        def decode(value):
+            decoded.append(value)
+            return value.decode()
+
+        self.index._db.text_factory = decode
+        hits = self.index.search("tools", "saw", eligible_ids=["a"], query_embedding=self.vector)
+        self.assertEqual([h.source_id for h in hits], ["a"])
+        self.assertEqual(decoded, [b"a", b"saw"])
+
+    def test_selection_order_duplicates_and_parameter_limit(self):
+        keys = ["z", "a", "x') OR 1=1 --", "é"]
+        for key in keys:
+            for collection in ("tools", "reference"):
+                self.index.put(collection, key, f"saw {key}", embedding=self.vector)
+        self.index.put("tools", "other", "saw extra", timestamp=10, embedding=self.vector)
+        selected = [*reversed(keys), "z", "missing"]
+        for vector in (None, self.vector):
+            expected = self.index.search("reference", "saw", query_embedding=vector)
+            for limit in (100, 5):
+                self.index._db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, limit)
+                hits = self.index.search(
+                    "tools", "saw", eligible_ids=iter(selected), query_embedding=vector
+                )
+                self.assertEqual([h.source_id for h in hits], [h.source_id for h in expected])
+                self.assertEqual([h.source_id for h in hits], keys)
+
     def test_restrictions(self):
         self.index.put("tools", "a", "saw", embedding=self.vector)
         for ids in ([], iter(()), {"unknown"}):

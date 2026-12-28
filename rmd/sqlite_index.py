@@ -210,13 +210,17 @@ class SQLiteIndex:
         if allowed is not None and not allowed:
             return match(query, query_embedding, (), min_similarity=min_similarity)
         space = query_embedding.space if query_embedding is not None else None
-        rows = self._db.execute(
-            """SELECT source_id, revision, text, timestamp,
-                      CASE WHEN space = ? THEN vector END
-               FROM rmd_passages WHERE collection = ? AND status = 'active'
-               ORDER BY revision""",
-            (space, collection),
-        )
+        sql = """SELECT source_id, revision, text, timestamp,
+                        CASE WHEN space = ? THEN vector END
+                 FROM rmd_passages WHERE collection = ? AND status = 'active'"""
+        parameters = [space, collection]
+        if allowed is not None:
+            available = self._db.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - len(parameters)
+            if len(allowed) <= min(available, 512):
+                placeholders = ",".join("?" for _ in allowed)
+                sql += f" AND source_id IN ({placeholders})"
+                parameters.extend(allowed)
+        rows = self._db.execute(sql + " ORDER BY revision", parameters)
 
         def candidates():
             for source_id, revision, text, timestamp, vector in rows:
