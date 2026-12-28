@@ -48,6 +48,8 @@ Pair each eligible candidate with its embedding or `None`. Use a space label tha
 
 For optional advice, pass selected passages to [`decide`](docs/decision.md). A caller-supplied function can recommend answering or asking for clarification with supporting IDs. Without a function, RMD abstains.
 
+Run the [offline upgrade check](docs/offline_quality.md) with `python3 -m examples.offline_quality` to compare retrieval and scripted decisions with expected results.
+
 Run the tests with `python -m unittest discover -s tests`.
 
 ## Where this is headed
