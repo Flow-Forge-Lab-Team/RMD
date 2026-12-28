@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "rmd-retrieval"
 version = "0.1.0.dev0"
-description = "Offline hybrid ranking for caller-selected evidence"
+description = "Offline SQLite retrieval, hybrid ranking and optional decision support"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
