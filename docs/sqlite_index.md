@@ -7,11 +7,11 @@ Open a dedicated database with `with SQLiteIndex(path) as index:`. Each write
 commits independently. Leaving the block closes the connection. Keep the file
 private because it contains passage text and vectors.
 
-- `put(collection, source_id, text, *, timestamp=0, status="active", embedding=None)`
+- `put(collection, source_id, text, *, timestamp=0, status="active", embedding=None, expected_revision=None)`
   returns a new integer revision. Use nonblank string keys and consistent finite
   timestamps increasing with time. Each write replaces the entire passage,
   including its status and optional vector. Omitting the vector clears it.
-- `remove(collection, source_id)` deletes that passage if present.
+- `remove(collection, source_id, *, expected_revision=None)` deletes that passage if present.
 - `search(collection, query, *, query_embedding=None, eligible_ids=None, recency=True, min_similarity=0)`
   returns up to five immutable `Hit` objects with `collection`, `source_id`,
   `revision`, `text` and `timestamp`. Ties follow revision order, oldest first.
@@ -35,6 +35,21 @@ Use a new space label for a different model or dimension. Eligible vectors
 in the query space must match the query dimension. Other spaces and missing
 vectors participate through keywords alone. Without a query vector the whole
 search uses keywords. RMD makes no provider calls.
+
+## Correct or remove a specific revision
+
+When acting on a previously read passage, pass its revision to `put` or
+`remove`. SQLite holds a write lock from the revision check through the
+change. A missing record or a different revision raises `rmd.RevisionConflict`
+and leaves the index unchanged. Reload the authoritative source and recheck
+permissions before deciding whether to retry. Revisions belong to one
+database and include inactive passages. An embedding update alone does
+not change a passage revision.
+
+Omitting `expected_revision` or passing `None` allows unconditional writes.
+An earlier `is_current` check cannot protect against a later concurrent
+change. The [workshop example](../examples/sqlite_index.py) uses conditional
+writes for both correction and removal.
 
 ## Embed approved revisions
 

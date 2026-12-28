@@ -24,6 +24,15 @@ def _key(value: str) -> str:
     return value
 
 
+def _validate_revision(revision: int) -> None:
+    if type(revision) is not int or not 0 < revision < 2**63:
+        raise ValueError("Invalid revision")
+
+
+class RevisionConflict(Exception):
+    pass
+
+
 class SQLiteIndex:
     def __init__(self, path: str | Path):
         self._db = sqlite3.connect(path)
@@ -66,6 +75,17 @@ class SQLiteIndex:
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
 
+    def _require_revision(self, key: tuple[str, str], revision: int) -> None:
+        _validate_revision(revision)
+        self._db.execute("BEGIN IMMEDIATE")
+        current = self._db.execute(
+            """SELECT 1 FROM rmd_passages
+               WHERE collection = ? AND source_id = ? AND revision = ?""",
+            (*key, revision),
+        ).fetchone()
+        if current is None:
+            raise RevisionConflict("Passage is missing or has changed")
+
     def put(
         self,
         collection: str,
@@ -75,6 +95,7 @@ class SQLiteIndex:
         timestamp: float = 0,
         status: str = "active",
         embedding: Embedding | None = None,
+        expected_revision: int | None = None,
     ) -> int:
         key = (_key(collection), _key(source_id))
         if not isinstance(text, str) or not isinstance(status, str):
@@ -83,6 +104,8 @@ class SQLiteIndex:
             raise ValueError("Timestamp must be finite")
         space = vector = None
         with self._db:
+            if expected_revision is not None:
+                self._require_revision(key, expected_revision)
             if embedding is not None:
                 space = embedding.space
                 self._check_space(space, len(embedding.values), register=True)
@@ -125,8 +148,7 @@ class SQLiteIndex:
         selected = list(eligible.items())
         for source_id, revision in selected:
             _key(source_id)
-            if type(revision) is not int or not 0 < revision < 2**63:
-                raise ValueError("Invalid revision")
+            _validate_revision(revision)
 
         written = 0
         for start in range(0, len(selected), batch_size):
@@ -179,11 +201,15 @@ class SQLiteIndex:
                     written += len(updates)
         return written
 
-    def remove(self, collection: str, source_id: str) -> None:
+    def remove(
+        self, collection: str, source_id: str, *, expected_revision: int | None = None
+    ) -> None:
+        key = (_key(collection), _key(source_id))
         with self._db:
+            if expected_revision is not None:
+                self._require_revision(key, expected_revision)
             self._db.execute(
-                "DELETE FROM rmd_passages WHERE collection = ? AND source_id = ?",
-                (_key(collection), _key(source_id)),
+                "DELETE FROM rmd_passages WHERE collection = ? AND source_id = ?", key
             )
 
     def is_current(self, hit: Hit) -> bool:
