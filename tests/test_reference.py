@@ -27,6 +27,15 @@ class ReferenceTests(unittest.TestCase):
                                     eligible_ids=["other", "exact"], required_reference="BN-42")
                 self.assertEqual([h.source_id for h in hits], ["exact"])
 
+    def test_explicit_rarity_corpus_uses_the_same_reference_filter(self):
+        rows = [Candidate(i, f"BN-42 lamp {i}", similarity=1) for i in range(5)]
+        rows.append(Candidate(5, "BN-42 nozzle"))
+        rows.extend(Candidate(i, f"BN-24 nozzle {i}") for i in range(6, 12))
+        implicit = rank("nozzle", rows, required_reference="BN-42")
+        explicit = rank("nozzle", rows, distinct_texts=(row.text for row in rows), required_reference="BN-42")
+        self.assertEqual(implicit, [0, 1, 2, 3, 5])
+        self.assertEqual(explicit, implicit)
+
     def test_invalid_reference_even_without_candidates(self):
         with SQLiteIndex(":memory:") as index:
             for ref in ("", "BN 42", "BN-", ".42", " BN-42", True, 42):

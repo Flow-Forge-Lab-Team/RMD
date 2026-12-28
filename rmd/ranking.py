@@ -113,6 +113,8 @@ def rank(
             counts: Counter[str] = Counter()
             size = 0
             for text in observed if distinct_texts is None else distinct_texts:
+                if required_reference is not None and required_reference not in _REFERENCE.findall(text):
+                    continue
                 size += 1
                 counts.update(tokens(text) & needed)
             important |= {term for term in needed if counts[term] <= max(5, size // 100)}
