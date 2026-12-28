@@ -21,11 +21,32 @@ records = [
 assert rank("replacement for LX-20", records) == ["part", "guide", "manual"]
 ```
 
-The caller supplies eligible candidates and any similarity scores. A positive similarity admits a semantic match. Keyword matches work without vectors. Higher keyword scores break ties. Use consistent timestamps, increasing with time, or pass `recency=False` to ignore them.
+For `rank`, the caller supplies eligible candidates and any similarity scores. A positive similarity admits a semantic match. Keyword matches work without vectors. Higher keyword scores break ties. Use consistent timestamps, increasing with time, or pass `recency=False` to ignore them.
 
 `rank` returns up to five source IDs, deduplicating exact passage text. Use a stable ID per passage. The best caller-confirmed `name_match=True` with matching terms gets first priority, followed by hyphenated reference numbers, semantic results and keyword matches. A missing number or uncommon term can replace one result when doing so preserves a confirmed name match and all numbers, reference codes and rare terms already represented. Ties keep input order.
 
 By default RMD counts distinct candidate texts for rarity. To limit memory use on a large stream, pass `distinct_texts=` a separate iterable of unique, authorized texts. RMD reads it only when it needs term frequencies. The caller must filter both inputs before ranking and recheck access before resolving the returned IDs.
+
+## Match with local vectors
+
+Use `match` when your application already has embeddings. These synthetic vectors illustrate a paraphrase with no shared words.
+
+```python
+from rmd import Candidate, Embedding, match
+
+query = Embedding("demo-v1", (1, 0))
+rows = [
+    (Candidate("guide", "Fix a bike"), Embedding("demo-v1", (3, 1))),
+    (Candidate("parts", "Bicycle parts"), None),
+]
+assert match("repair bicycle", query, rows) == ["guide", "parts"]
+```
+
+Pair each eligible candidate with its embedding or `None`. Use a space label that identifies the model and version. Vectors must be nonempty, finite and nonzero. A blank label, invalid vector, or mismatch in space or dimension with the query raises `ValueError`.
+
+`match` replaces each similarity with cosine similarity for this query. Cosines within four binary64 machine epsilons of zero count as zero to avoid promoting orthogonal vectors through rounding. If either embedding is `None`, that candidate gets zero similarity and remains eligible for keyword matching. Pass `None` for the query embedding to use keywords alone. The original candidates stay unchanged. The same ranking rules, `recency` and `distinct_texts` options apply.
+
+## Decide with selected evidence
 
 For optional advice, pass selected passages to [`decide`](docs/decision.md). A caller-supplied function can recommend answering or asking for clarification with supporting IDs. Without a function, RMD abstains.
 
