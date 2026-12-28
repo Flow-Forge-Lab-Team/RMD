@@ -13,13 +13,14 @@ file, read the [one-way upgrade instructions](#upgrade-an-existing-index).
   timestamps increasing with time. Each write replaces the entire passage,
   including its status and optional vector. Omitting the vector clears it.
 - `remove(collection, source_id, *, expected_revision=None)` deletes that passage if present.
-- `search(collection, query, *, query_embedding=None, eligible_ids=None, recency=True, min_similarity=0, required_reference=None)`
+- `search(collection, query, *, query_embedding=None, eligible_ids=None, recency=True, min_similarity=0, required_reference=None, min_lexical_coverage=0)`
   returns up to five immutable `Hit` objects with `collection`, `source_id`,
   `revision`, `text` and `timestamp`. Ties follow revision order, oldest first.
 - `is_current(hit)` checks whether that revision is still active in the same
   database. Replacement, removal and reinsertion invalidate earlier hits.
 
 Use [required_reference](../README.md#require-an-exact-reference) for literal identifier lookups.
+Set [min_lexical_coverage](../README.md#tune-keyword-matches) to limit partial keyword matches.
 Search selects active rows in the exact collection. Small ID selections use
 the collection and source ID index. Unrestricted searches and selections
 above 512 IDs or the available SQLite parameter limit scan active rows in
