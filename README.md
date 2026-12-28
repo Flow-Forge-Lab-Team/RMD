@@ -101,6 +101,8 @@ assert rank("Bike", rows) == ["weak", "exact"]
 assert rank("Bike", rows, min_similarity=0.2) == ["exact"]
 ```
 
+Run `python3 -m examples.calibrate` to [compare hybrid settings](docs/accuracy.md#calibrate-hybrid-search) on separate synthetic domains. The example also measures the effects of requiring references and reranking the top five.
+
 ## Decide with selected evidence
 
 For optional advice, pass selected passages to [`decide`](docs/decision.md). A caller-supplied function can recommend answering or asking for clarification with supporting IDs. Without a function, RMD abstains.
