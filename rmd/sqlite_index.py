@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .matching import Embedding, _check_min_similarity, _cosine
-from .ranking import Candidate, rank
+from .ranking import Candidate, _check_reference, rank
 
 _BIG = sys.byteorder == "big"
 _SCHEMA = """
@@ -223,12 +223,14 @@ class SQLiteIndex:
     def search(
         self, collection: str, query: str, *, query_embedding: Embedding | None = None,
         eligible_ids: Iterable[str] | None = None, recency: bool = True, min_similarity: float = 0,
+        required_reference: str | None = None,
     ) -> list[Hit]:
         _key(collection)
         if isinstance(eligible_ids, (str, bytes)):
             raise TypeError("Pass an iterable of IDs, not a string")
         allowed = None if eligible_ids is None else set(map(_key, eligible_ids))
         _check_min_similarity(min_similarity)
+        _check_reference(required_reference)
         if allowed is not None and not allowed:
             return []
         space = query_embedding.space if query_embedding is not None else None
@@ -262,4 +264,8 @@ class SQLiteIndex:
                     sim = 1.0 if raw == qblob else _cosine(unit, _doubles(raw))
                 yield Candidate((sid, rev, text, ts), text, ts, sim)
 
-        return [Hit(collection, *row) for row in rank(query, scored(), recency=recency, min_similarity=min_similarity)]
+        ranked = rank(
+            query, scored(), recency=recency, min_similarity=min_similarity,
+            required_reference=required_reference,
+        )
+        return [Hit(collection, *row) for row in ranked]

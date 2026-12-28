@@ -60,6 +60,20 @@ Pair each eligible candidate with its embedding or `None`. Use a space label tha
 
 `match` replaces each similarity with cosine similarity for this query. Cosines within four binary64 machine epsilons of zero count as zero to avoid promoting orthogonal vectors through rounding. If either embedding is `None`, that candidate gets zero similarity and remains eligible for keyword matching. Pass `None` for the query embedding to use keywords alone. The original candidates stay unchanged. The same ranking rules, `recency` and `distinct_texts` options apply.
 
+## Require an exact reference
+
+If the caller knows the identifier, pass `required_reference` to `rank`, `match` or `SQLiteIndex.search`. Only passages containing that complete, case-sensitive reference can rank, even with a strong embedding or name match. This filter does not add terms to the query or grant access. Leave it unset for ordinary searches.
+
+A reference is one or more letters, digits or underscores with optional internal hyphens, dots or slashes separating groups. Leading zeros matter. For example, `BN-42` matches `(BN-42).` but excludes `BN-042`, `bn-42` and `BN-42/A`. Invalid references raise `ValueError`.
+
+```python
+from rmd import Candidate, rank
+
+rows = [Candidate("bell", "BN-24 bell", similarity=1), Candidate("buoy", "BN-42 buoy")]
+assert rank("BN-42", rows, required_reference="BN-42") == ["buoy"]
+assert rank("BN-99", rows, required_reference="BN-99") == []
+```
+
 ## Tune semantic matches
 
 A weak positive similarity can outrank a keyword hit. Set `min_similarity` on `rank`, `match` or `SQLiteIndex.search` to require a minimum score before recency is considered. The default is zero. A semantic match must have a positive score at or above the cutoff. Lower scores still qualify for keyword and reference matches.
