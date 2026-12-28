@@ -44,7 +44,7 @@ assert match("repair bicycle", query, rows) == ["guide", "parts"]
 
 Pair each eligible candidate with its embedding or `None`. Use a space label that identifies the model and version. Vectors must be nonempty, finite and nonzero. A blank label, invalid vector, or mismatch in space or dimension with the query raises `ValueError`.
 
-`match` replaces each similarity with cosine similarity for this query. If either embedding is `None`, that candidate gets zero similarity and remains eligible for keyword matching. Pass `None` for the query embedding to use keywords alone. The original candidates stay unchanged. The same ranking rules, `recency` and `distinct_texts` options apply.
+`match` replaces each similarity with cosine similarity for this query. Cosines within four binary64 machine epsilons of zero count as zero to avoid promoting orthogonal vectors through rounding. If either embedding is `None`, that candidate gets zero similarity and remains eligible for keyword matching. Pass `None` for the query embedding to use keywords alone. The original candidates stay unchanged. The same ranking rules, `recency` and `distinct_texts` options apply.
 
 Run the tests with `python -m unittest discover -s tests`.
 

@@ -15,7 +15,7 @@ class Embedding:
             raise ValueError("Embedding space must be nonempty")
         try:
             values = tuple(self.values)
-            valid = all(isinstance(x, (int, float)) and math.isfinite(x) for x in values)
+            valid = all(type(x) in (int, float) and math.isfinite(x) for x in values)
         except (TypeError, OverflowError):
             raise ValueError("Invalid embedding values") from None
         if not valid or not any(values):
@@ -48,7 +48,8 @@ def match(
                 if len(unit) != len(embedding.values):
                     raise ValueError("Embedding dimensions must match")
                 dot = math.fsum(a * b for a, b in zip(unit, embedding._unit()))
-                similarity = max(-1.0, min(1.0, dot))
+                if abs(dot) > 4 * math.ulp(1.0):
+                    similarity = max(-1.0, min(1.0, dot))
             yield replace(item, similarity=similarity)
 
     return rank(query, scored(), recency=recency, distinct_texts=distinct_texts)

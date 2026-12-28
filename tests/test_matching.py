@@ -20,6 +20,10 @@ class MatchingTests(unittest.TestCase):
         ]
         self.assertEqual(match(query, vector(2, 0), iter(rows)), ["best", "partial"])
 
+    def test_rounding_cannot_promote_an_orthogonal_vector(self):
+        rows = [(Candidate(1, "unrelated"), vector(1, 4, -5)), (Candidate(2, "lamp"), None)]
+        self.assertEqual(match("lamp", vector(1, 1, 1), rows), [2])
+
     def test_missing_vectors_use_only_keywords(self):
         stale = Candidate(1, "unrelated", similarity=1)
         rows = [
@@ -50,7 +54,7 @@ class MatchingTests(unittest.TestCase):
         self.assertEqual(match("other", query, rows), [1])
 
     def test_invalid_embeddings(self):
-        invalid = [(), (0, 0), ("private",), (10**500,)]
+        invalid = [(), (True,), (0, 0), ("private",), (10**500,)]
         invalid.extend((float(value),) for value in ("nan", "inf", "-inf"))
         for values in invalid:
             with self.subTest(values=values), self.assertRaises(ValueError) as error:
