@@ -4,9 +4,32 @@
 
 RMD is a Python project for searching an AI assistant’s memory and deciding when the results support an answer. Its goal is to work across chat models and run locally with SQLite.
 
-**Status** · Design stage. This repository has no installable package yet.
+The first preview ranks evidence from your existing search system. It runs offline on Python 3.11 or newer with no runtime dependencies. SQLite retrieval, embedding adapters and the optional decision step are [planned](https://github.com/Flow-Forge-Lab-Team/RMD/issues).
 
-## An example
+## Try it
+
+From a checkout, run `python -m pip install .` in a virtual environment or run this example at the repository root.
+
+```python
+from rmd import Candidate, rank
+
+records = [
+    Candidate("guide", "How to replace a lamp", similarity=0.89),
+    Candidate("part", "Bulb for fixture LX-20"),
+    Candidate("manual", "Lighting maintenance", similarity=0.71),
+]
+assert rank("replacement for LX-20", records) == ["part", "guide", "manual"]
+```
+
+The caller supplies eligible candidates and any similarity scores. A positive similarity admits a semantic match. Keyword matches work without vectors. Higher keyword scores break ties. Use consistent timestamps, increasing with time, or pass `recency=False` to ignore them.
+
+`rank` returns up to five source IDs, deduplicating exact passage text. Use a stable ID per passage. The best caller-confirmed `name_match=True` with matching terms gets first priority, followed by hyphenated reference numbers, semantic results and keyword matches. A missing number or uncommon term can reclaim the last semantic slot. Ties keep input order.
+
+By default RMD counts distinct candidate texts for rarity. To limit memory use on a large stream, pass `distinct_texts=` a separate iterable of unique, authorized texts. RMD reads it only when it needs term frequencies. The caller must filter both inputs before ranking and recheck access before resolving the returned IDs.
+
+Run the tests with `python -m unittest discover -s tests`.
+
+## Where this is headed
 
 In March, a customer asks for paper invoices. In June, they switch to email. A colleague later asks, “How should we send the next bill?”
 
