@@ -74,6 +74,19 @@ assert rank("BN-42", rows, required_reference="BN-42") == ["buoy"]
 assert rank("BN-99", rows, required_reference="BN-99") == []
 ```
 
+## Tune keyword matches
+
+Pass `min_lexical_coverage` to `rank`, `match` or `SQLiteIndex.search` to exclude weak keyword matches. The default of zero keeps the usual keyword ranking. A positive value through 1 requires at least that fraction of distinct whole query terms in the passage. Case and accents are folded. A compound like `BN-42` counts once, and `BN-24` does not cover it.
+
+```python
+from rmd import Candidate, rank
+
+rows = [Candidate("hours", "Ferry departure noon")]
+assert rank("ferry ticket price", rows, min_lexical_coverage=0.5) == []
+```
+
+The cutoff also applies to name and rare-term matches. If the query itself includes the exact `required_reference`, that reference satisfies the lexical cutoff. Semantic matches remain independent of lexical coverage and still require the specified reference when one is set. Tune both cutoffs together. High coverage can lose paraphrases and longer questions, especially without embeddings.
+
 ## Tune semantic matches
 
 A weak positive similarity can outrank a keyword hit. Set `min_similarity` on `rank`, `match` or `SQLiteIndex.search` to require a minimum score before recency is considered. The default is zero. A semantic match must have a positive score at or above the cutoff. Lower scores still qualify for keyword and reference matches.

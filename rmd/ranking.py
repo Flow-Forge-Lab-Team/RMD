@@ -26,11 +26,14 @@ class Candidate(Generic[Source]):
             raise ValueError("Timestamps and scores must be finite")
 
 
-def tokens(text: str) -> set[str]:
+def _words(text: str) -> list[str]:
     plain = text.lower() if text.isascii() else "".join(
         c for c in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(c)
     )
-    found = _TOKEN.findall(plain)
+    return _TOKEN.findall(plain)
+
+
+def _expand(found: list[str]) -> set[str]:
     out = set(found)
     for token in found:
         if "-" in token or "." in token or "/" in token:
@@ -38,7 +41,13 @@ def tokens(text: str) -> set[str]:
     return out
 
 
-def _check_reference(reference: str | None) -> None:
+def tokens(text: str) -> set[str]:
+    return _expand(_words(text))
+
+
+def _check_filters(reference: str | None, coverage: float) -> None:
+    if type(coverage) not in (int, float) or not 0 <= coverage <= 1:
+        raise ValueError("Minimum lexical coverage must be between zero and one")
     if reference is not None and (not isinstance(reference, str) or not _REFERENCE.fullmatch(reference)):
         raise ValueError("Expected a single complete reference")
 
@@ -54,12 +63,16 @@ def _offer(pool: dict, text: str, entry: tuple) -> None:
 def rank(
     query: str, candidates: Iterable[Candidate[Source]],
     *, recency: bool = True, min_similarity: float = 0, distinct_texts: Iterable[str] | None = None,
-    required_reference: str | None = None,
+    required_reference: str | None = None, min_lexical_coverage: float = 0,
 ) -> list[Source]:
     if type(min_similarity) not in (int, float) or not 0 <= min_similarity < math.inf:
         raise ValueError("Minimum similarity must be finite and nonnegative")
-    _check_reference(required_reference)
-    terms = tokens(query)
+    _check_filters(required_reference, min_lexical_coverage)
+    words = _words(query)
+    terms = _expand(words)
+    required = set(words) if min_lexical_coverage else set()
+    if required_reference is not None and required_reference in _REFERENCE.findall(query):
+        required.clear()
     numeric_terms = {term for term in terms if any(map(str.isdigit, term))}
     code_terms = {term for term in numeric_terms if "-" in term}
     best_name: tuple[tuple, str, Source] | None = None
@@ -77,7 +90,10 @@ def rank(
             _offer(meaning, item.text, ((*band, *time_key, item.similarity, -pos), item.source_id))
         if not terms:
             continue
-        overlap = terms & tokens(item.text)
+        passage = _words(item.text)
+        if required and len(required.intersection(passage)) / len(required) < min_lexical_coverage:
+            continue
+        overlap = terms & _expand(passage)
         if not overlap:
             continue
         priority = (len(overlap & numeric_terms), len(overlap), *time_key, item.keyword_score, -pos)

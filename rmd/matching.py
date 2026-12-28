@@ -48,7 +48,7 @@ def match(
     query: str, query_embedding: Embedding | None,
     candidates: Iterable[tuple[Candidate[Source], Embedding | None]],
     *, recency: bool = True, min_similarity: float = 0, distinct_texts: Iterable[str] | None = None,
-    required_reference: str | None = None,
+    required_reference: str | None = None, min_lexical_coverage: float = 0,
 ) -> list[Source]:
     _check_min_similarity(min_similarity)
     unit = query_embedding._unit() if query_embedding is not None else ()
@@ -67,4 +67,5 @@ def match(
     return rank(
         query, scored(), recency=recency, min_similarity=min_similarity,
         distinct_texts=distinct_texts, required_reference=required_reference,
+        min_lexical_coverage=min_lexical_coverage,
     )
