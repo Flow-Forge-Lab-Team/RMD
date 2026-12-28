@@ -18,7 +18,10 @@ private because it contains passage text and vectors.
 - `is_current(hit)` checks whether that revision is still active in the same
   database. Replacement, removal and reinsertion invalidate earlier hits.
 
-Search scans active rows in the exact collection. Only eligible IDs reach
+Search selects active rows in the exact collection. Small ID selections use
+the collection and source ID index. Unrestricted searches and selections
+above 512 IDs or the available SQLite parameter limit scan active rows and
+filter in Python before constructing candidates. Only eligible IDs reach
 `match`, including its rarity calculation. Pass an iterable of source IDs.
 An empty iterable allows nothing. A bare string raises `TypeError`. Omit the
 restriction or use `None` only when the whole active collection is authorized.
@@ -79,3 +82,13 @@ nothing and earlier batches remain committed. Use `index.search("workshop",
 permissions and call `embed` again with the approved revisions. The caller
 controls provider choice, timeouts, retry policy and cost. RMD schedules no
 retries and cannot retract text already sent to a callback.
+
+## Measure search time
+
+Run `python3 -m examples.sqlite_search_time` from the checkout. The
+[probe](../examples/sqlite_search_time.py) builds a temporary database with
+5,000 passages sharing a synthetic 384-dimensional vector. It reports the
+median of five searches for one eligible ID and for the full collection.
+Indexing time is excluded. Compare the same script and Python build on the
+same hardware. The full scan still computes a cosine for every eligible
+vector in the query space. These timings do not measure retrieval quality.
