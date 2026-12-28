@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from rmd import Embedding, Hit, SQLiteIndex, match
+from rmd import Embedding, Hit, RevisionConflict, SQLiteIndex, match
 
 
 class SQLiteIndexTests(unittest.TestCase):
@@ -97,6 +97,54 @@ class SQLiteIndexTests(unittest.TestCase):
         for collection in ("", " ", None, 1):
             with self.assertRaises(ValueError):
                 self.index.search(collection, "saw")
+
+    def test_conditional_writes_preserve_a_concurrent_correction(self):
+        revision = self.index.put("tools", "guide", "old manual")
+        hit, = self.index.search("tools", "manual")
+        self.assertTrue(self.index.is_current(hit))
+        with SQLiteIndex(self.path) as other:
+            updated = other.put(
+                "tools", "guide", "new manual", embedding=self.vector, expected_revision=revision
+            )
+            with self.assertRaises(RevisionConflict) as error:
+                self.index.put(
+                    "tools", "guide", "lost update", expected_revision=revision,
+                    embedding=Embedding("alternate", (1,)),
+                )
+            self.assertNotIn("manual", str(error.exception))
+            with self.assertRaises(RevisionConflict):
+                self.index.remove("tools", "guide", expected_revision=revision)
+            current, = other.search("tools", "instructions", query_embedding=self.vector)
+            self.assertEqual((current.revision, current.text), (updated, "new manual"))
+            other.put("tools", "part", "lamp", embedding=Embedding("alternate", (1, 0)))
+            self.index.remove("tools", "guide", expected_revision=updated)
+            self.assertFalse(other.is_current(current))
+
+    def test_expected_revision_is_scoped_and_never_reused(self):
+        revision = self.index.put("tools", "guide", "manual")
+        self.index.put("other", "guide", "manual")
+        self.index.put("tools", "different", "manual")
+        self.index.remove("tools", "guide")
+        for collection, key in (("tools", "guide"), ("other", "guide"), ("tools", "different")):
+            with self.assertRaises(RevisionConflict):
+                self.index.put(collection, key, "replacement", expected_revision=revision)
+            with self.assertRaises(RevisionConflict):
+                self.index.remove(collection, key, expected_revision=revision)
+        self.index.put("tools", "guide", "manual")
+        with self.assertRaises(RevisionConflict):
+            self.index.remove("tools", "guide", expected_revision=revision)
+        self.assertEqual(len(self.index.search("tools", "manual", eligible_ids={"guide"})), 1)
+
+    def test_invalid_expected_revisions_cannot_become_unconditional(self):
+        self.index.put("tools", "guide", "manual")
+        for value in (True, False, 0, -1, 1.0, "1", 2**63):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.index.remove("tools", "guide", expected_revision=value)
+            with self.assertRaises(ValueError):
+                self.index.put("tools", "guide", "changed", expected_revision=value)
+        self.assertEqual(self.index.search("tools", "manual")[0].text, "manual")
+        self.index.remove("tools", "guide")
+        self.index.remove("tools", "guide")
 
     def test_replacement_discards_vector_and_text(self):
         self.index.put("tools", "a", "saw", embedding=self.vector)

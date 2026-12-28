@@ -60,13 +60,15 @@ def main():
             advice = decide(QUERY, evidence, as_of=date(2026, 1, 1), decision_fn=advise)
             print("Optional advice:", advice)
 
-            index.put("workshop", "guide", "Fix a bike at bench 3")
+            updated = index.put(
+                "workshop", "guide", "Fix a bike at bench 3", expected_revision=revision
+            )
             print("Old evidence after correction:", current_evidence(index, hits, allowed))
             corrected = index.search("workshop", "bike", eligible_ids=allowed)
             for item in current_evidence(index, corrected, allowed):
                 print(item.source_id, item.text)
 
-            index.remove("workshop", "guide")
+            index.remove("workshop", "guide", expected_revision=updated)
             print("Evidence after removal:", current_evidence(index, corrected, allowed))
             print("Fresh search:", index.search("workshop", "bike", eligible_ids=allowed))
 
