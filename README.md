@@ -2,9 +2,7 @@
 
 **Retrieve, Match, Decide**
 
-RMD is a Python project for searching an AI assistant’s memory and deciding when the results support an answer. Its goal is to work across chat models and run locally with SQLite.
-
-RMD ranks evidence from your existing search system or a [local SQLite index](docs/sqlite_index.md). It runs offline on Python 3.11 or newer with no runtime dependencies. Embedding adapters and the optional decision step are [planned](https://github.com/Flow-Forge-Lab-Team/RMD/issues).
+RMD searches an AI agent’s memory and offers optional advice on whether the evidence supports an answer. Use a [local SQLite index](docs/sqlite_index.md) or [your existing search system](docs/integration.md). It runs offline on Python 3.11 or newer with no runtime dependencies.
 
 ## Try it
 
@@ -45,6 +43,10 @@ assert match("repair bicycle", query, rows) == ["guide", "parts"]
 Pair each eligible candidate with its embedding or `None`. Use a space label that identifies the model and version. Vectors must be nonempty, finite and nonzero. A blank label, invalid vector, or mismatch in space or dimension with the query raises `ValueError`.
 
 `match` replaces each similarity with cosine similarity for this query. Cosines within four binary64 machine epsilons of zero count as zero to avoid promoting orthogonal vectors through rounding. If either embedding is `None`, that candidate gets zero similarity and remains eligible for keyword matching. Pass `None` for the query embedding to use keywords alone. The original candidates stay unchanged. The same ranking rules, `recency` and `distinct_texts` options apply.
+
+## Decide with selected evidence
+
+For optional advice, pass selected passages to [`decide`](docs/decision.md). A caller-supplied function can recommend answering or asking for clarification with supporting IDs. Without a function, RMD abstains.
 
 Run the tests with `python -m unittest discover -s tests`.
 

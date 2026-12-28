@@ -1,5 +1,19 @@
+from .decision import Abstention, DecisionFunction, Evidence, Recommendation, decide
 from .matching import Embedding, match
 from .ranking import Candidate, rank, tokens
 from .sqlite_index import Hit, SQLiteIndex
 
-__all__ = ["Candidate", "Embedding", "Hit", "SQLiteIndex", "match", "rank", "tokens"]
+__all__ = [
+    "Abstention",
+    "Candidate",
+    "DecisionFunction",
+    "Embedding",
+    "Evidence",
+    "Hit",
+    "Recommendation",
+    "SQLiteIndex",
+    "decide",
+    "match",
+    "rank",
+    "tokens",
+]
