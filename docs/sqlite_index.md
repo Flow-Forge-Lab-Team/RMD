@@ -109,8 +109,42 @@ Run `python3 -m examples.sqlite_search_time` from the checkout. The
 5,000 passages sharing a synthetic 384-dimensional vector. It reports the
 median of five searches for one eligible ID and for the full collection.
 Indexing time is excluded. Compare the same script and Python build on the
-same hardware. The full scan still computes an exact cosine for every eligible vector in the
-query space, using precomputed float64 unit vectors stored alongside the JSON
-vectors (adding 8 bytes per dimension on disk and slight write overhead to
-avoid JSON decoding and renormalization during search). These timings do not
-measure retrieval quality.
+same hardware. The full scan computes exact cosine similarity for every
+eligible vector in the query space. Newly written vectors cache a float64
+unit vector alongside the original JSON, avoiding repeated JSON decoding
+and normalization. This adds eight bytes per dimension before SQLite page
+overhead and increases write cost. Opening an existing file does not
+backfill older rows. Those rows still use the original search calculation.
+These timings do not measure retrieval quality.
+
+### Scale and correctness
+
+For distinct vectors, run the [scale benchmark](../examples/sqlite_scale.py)
+from the checkout in a fresh process per size. The 100,000-row run can use
+over 1.2 GB of temporary storage and take several minutes. Set `TMPDIR`
+to select the volume.
+
+```sh
+python3 -m examples.sqlite_scale --rows 1000
+python3 -m examples.sqlite_scale --rows 10000
+python3 -m examples.sqlite_scale --rows 100000
+```
+
+The benchmark inserts seeded 384-dimensional vectors and synthetic service
+logs. Every hundred rows include a correction and a deletion followed by
+reinsertion. It reopens the file before measuring a keyword lookup and
+cosine searches over one ID, a tenth of the IDs and all active IDs.
+The cosine query shares no words with the corpus. With recency disabled,
+an independent dot product divided by the vector norms determines the
+expected order. Every search checks the ordered IDs and collection.
+A draft passage and a second collection act as excluded exact matches.
+
+JSON results include write time in seconds (including commits, excluding
+input generation and reference scoring), file size and process peak RSS
+in bytes on Linux and macOS. RSS includes setup and reference data. Each
+query repeats after one untimed warmup. The default 20 timed samples give
+a median and nearest-rank p95 in milliseconds. Use `--samples` to change
+the count. Short runs are useful for smoke checks only. Compare identical
+sizes, sample counts, hardware, Python and SQLite builds. Inspect ordered
+IDs before interpreting latency differences. The workload measures warm
+repeated searches, without concurrent writers or model inference.
