@@ -75,3 +75,20 @@ class RankingTests(unittest.TestCase):
             for value in (float("inf"), float("-inf"), float("nan")):
                 with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                     Candidate(1, "opaque", **{field: value})
+
+    def test_rare_term_outside_lexical_shortlist(self):
+        rows = neighbors() + [Candidate(i + 10, f"paper order {i}") for i in range(65)]
+        rows.append(Candidate(88, "vellum"))
+        self.assertEqual(rank("paper order vellum", rows), [0, 1, 2, 3, 88])
+
+    def test_rescue_preserves_another_number(self):
+        rows = neighbors()[:-1] + [Candidate(4, "invoice 71", similarity=0.8), Candidate(7, "invoice 86")]
+        self.assertEqual(rank("71 86", rows), [0, 1, 2, 4, 7])
+
+    def test_rescue_preserves_a_rare_word(self):
+        rows = neighbors()[:-1] + [Candidate(4, "oak", similarity=0.8), Candidate(7, "fir")]
+        self.assertEqual(rank("oak fir", rows), [0, 1, 2, 4, 7])
+
+    def test_no_reference_slot_is_available_for_rescue(self):
+        rows = [Candidate(i, f"RF-17 copy {i}") for i in range(5)] + [Candidate(42, "oak")]
+        self.assertEqual(rank("RF-17 oak", rows), list(range(5)))

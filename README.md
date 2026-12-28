@@ -23,7 +23,7 @@ assert rank("replacement for LX-20", records) == ["part", "guide", "manual"]
 
 The caller supplies eligible candidates and any similarity scores. A positive similarity admits a semantic match. Keyword matches work without vectors. Higher keyword scores break ties. Use consistent timestamps, increasing with time, or pass `recency=False` to ignore them.
 
-`rank` returns up to five source IDs, deduplicating exact passage text. Use a stable ID per passage. The best caller-confirmed `name_match=True` with matching terms gets first priority, followed by hyphenated reference numbers, semantic results and keyword matches. A missing number or uncommon term can reclaim the last semantic slot. Ties keep input order.
+`rank` returns up to five source IDs, deduplicating exact passage text. Use a stable ID per passage. The best caller-confirmed `name_match=True` with matching terms gets first priority, followed by hyphenated reference numbers, semantic results and keyword matches. A missing number or uncommon term can reclaim one semantic slot when doing so preserves the other numbers and rare terms already represented. Ties keep input order.
 
 By default RMD counts distinct candidate texts for rarity. To limit memory use on a large stream, pass `distinct_texts=` a separate iterable of unique, authorized texts. RMD reads it only when it needs term frequencies. The caller must filter both inputs before ranking and recheck access before resolving the returned IDs.
 

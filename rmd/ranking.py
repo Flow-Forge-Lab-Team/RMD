@@ -8,7 +8,6 @@ from typing import Generic, TypeVar
 
 Source = TypeVar("Source")
 _RESULT_COUNT = 5
-_POOL_SIZE = 40
 _WORD = re.compile(r"[^\W_]+")
 _COMPOUND = re.compile(r"[^\W_]+(?:[./-][^\W_]+)+")
 
@@ -75,7 +74,8 @@ def rank(
     names = _Pool[Source](1)
     codes = _Pool[Source](_RESULT_COUNT)
     meaning = _Pool[Source](_RESULT_COUNT)
-    lexical = _Pool[Source](_POOL_SIZE)
+    lexical = _Pool[Source](_RESULT_COUNT)
+    strongest: dict[str, tuple[tuple, Candidate[Source]]] = {}
     observed: set[str] = set()
 
     for position, item in enumerate(candidates):
@@ -91,32 +91,46 @@ def rank(
         numeric = {term for term in overlap if any(map(str.isdigit, term))}
         priority = (len(numeric), len(overlap), *time_key, item.keyword_score, -position)
         lexical.offer(item, priority)
+        for term in overlap:
+            if term not in strongest or priority > strongest[term][0]:
+                strongest[term] = (priority, item)
         if item.name_match:
             names.offer(item, priority)
         if any("-" in term for term in numeric):
             codes.offer(item, priority)
 
     chosen: dict[str, Source] = {}
-    for pool in (names, codes, meaning):
+    for pool in (names, codes):
         for item in pool.ordered():
-            if len(chosen) == _RESULT_COUNT:
-                break
             chosen.setdefault(item.text, item.source_id)
+            if len(chosen) == _RESULT_COUNT:
+                return list(chosen.values())
 
-    words = lexical.ordered()
+    protected = len(chosen)
+    for item in meaning.ordered():
+        chosen.setdefault(item.text, item.source_id)
+        if len(chosen) == _RESULT_COUNT:
+            break
     if len(chosen) < _RESULT_COUNT:
-        for item in words:
+        for item in lexical.ordered():
             chosen.setdefault(item.text, item.source_id)
             if len(chosen) == _RESULT_COUNT:
                 break
-    elif words:
-        missing = terms.difference(*(tokens(text) for text in chosen))
+        return list(chosen.values())
+
+    coverage = {text: tokens(text) & terms for text in chosen}
+    present = set().union(*coverage.values())
+    missing = strongest.keys() - present
+    if missing:
         corpus = observed if distinct_texts is None else distinct_texts
-        needed = _qualifying_terms(missing, corpus)
-        if needed:
-            for item in words:
-                if needed & tokens(item.text):
-                    chosen.popitem()
-                    chosen[item.text] = item.source_id
+        important = _qualifying_terms(present | missing, corpus)
+        wanted = important & missing
+        if wanted:
+            _, extra = max((strongest[word] for word in wanted), key=lambda entry: entry[0])
+            for victim in reversed(list(chosen)[protected:]):
+                retained = tokens(extra.text).union(*(v for k, v in coverage.items() if k != victim))
+                if (important & present) <= retained:
+                    del chosen[victim]
+                    chosen[extra.text] = extra.source_id
                     break
     return list(chosen.values())
