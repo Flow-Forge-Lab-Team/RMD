@@ -4,7 +4,7 @@
 
 RMD is a Python project for searching an AI assistant’s memory and deciding when the results support an answer. Its goal is to work across chat models and run locally with SQLite.
 
-The first preview ranks evidence from your existing search system. It runs offline on Python 3.11 or newer with no runtime dependencies. SQLite retrieval, embedding adapters and the optional decision step are [planned](https://github.com/Flow-Forge-Lab-Team/RMD/issues).
+RMD ranks evidence from your existing search system or a [local SQLite index](docs/sqlite_index.md). It runs offline on Python 3.11 or newer with no runtime dependencies. Embedding adapters and the optional decision step are [planned](https://github.com/Flow-Forge-Lab-Team/RMD/issues).
 
 ## Try it
 
