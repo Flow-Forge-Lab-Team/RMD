@@ -4,7 +4,7 @@
 
 RMD is a Python project for searching an AI assistant’s memory and deciding when the results support an answer. Its goal is to work across chat models and run locally with SQLite.
 
-The first preview ranks evidence from your existing search system. It runs offline on Python 3.11 or newer with no runtime dependencies. SQLite retrieval, embedding adapters and the optional decision step are [planned](https://github.com/Flow-Forge-Lab-Team/RMD/issues).
+The first preview ranks evidence from your existing search system. It runs offline on Python 3.11 or newer with no runtime dependencies. SQLite retrieval and embedding adapters are [planned](https://github.com/Flow-Forge-Lab-Team/RMD/issues).
 
 ## Try it
 
@@ -26,6 +26,8 @@ The caller supplies eligible candidates and any similarity scores. A positive si
 `rank` returns up to five source IDs, deduplicating exact passage text. Use a stable ID per passage. The best caller-confirmed `name_match=True` with matching terms gets first priority, followed by hyphenated reference numbers, semantic results and keyword matches. A missing number or uncommon term can replace one result when doing so preserves a confirmed name match and all numbers, reference codes and rare terms already represented. Ties keep input order.
 
 By default RMD counts distinct candidate texts for rarity. To limit memory use on a large stream, pass `distinct_texts=` a separate iterable of unique, authorized texts. RMD reads it only when it needs term frequencies. The caller must filter both inputs before ranking and recheck access before resolving the returned IDs.
+
+For optional advice, pass selected passages to [`decide`](docs/decision.md). A caller-supplied function can recommend answering or asking for clarification with supporting IDs. Without a function, RMD abstains.
 
 Run the tests with `python -m unittest discover -s tests`.
 
