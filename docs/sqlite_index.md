@@ -128,7 +128,7 @@ cosine searches over one ID, a tenth of the IDs and all active IDs.
 The cosine query shares no words with the corpus. With recency disabled,
 an independent dot product divided by the vector norms determines the
 expected order. Every search checks the ordered IDs and collection.
-An archived passage and a second collection act as excluded exact matches.
+A draft passage and a second collection act as excluded exact matches.
 
 JSON results include write time in seconds (including commits, excluding
 input generation and reference scoring), file size and process peak RSS
