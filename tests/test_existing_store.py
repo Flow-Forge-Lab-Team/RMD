@@ -44,8 +44,9 @@ class ExistingStoreTests(unittest.TestCase):
         self.assertEqual(self.host.resolve(hits), [])
 
     def test_comparison_reports_counts_and_does_not_change_the_default(self):
-        self.assertEqual(self.host.compare(self.query), {"comparisons": 1, "different_orders_or_ids": 1})
-        self.assertEqual(self.host.compare("manual"), {"comparisons": 1, "different_orders_or_ids": 0})
+        queries = iter([self.query, "manual", self.query])
+        self.assertEqual(self.host.compare(queries), {"comparisons": 3, "different_orders_or_ids": 2})
+        self.assertEqual(self.host.compare([]), {"comparisons": 0, "different_orders_or_ids": 0})
         self.assertEqual(self.host.resolve(self.host.search(self.query)), ["fixture manual", "part PX-24"])
 
     def test_fallback_respects_revocation(self):

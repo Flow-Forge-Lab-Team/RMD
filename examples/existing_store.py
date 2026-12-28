@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 
@@ -53,11 +53,15 @@ class Host:
                 results.append(current.text)
         return results
 
-    def compare(self, query: str) -> dict[str, int]:
-        snapshot = self.eligible()
-        existing = keyword_search(query, snapshot)
-        proposed = hybrid_search(query, snapshot)
-        return {"comparisons": 1, "different_orders_or_ids": int(existing != proposed)}
+    def compare(self, queries: Iterable[str]) -> dict[str, int]:
+        totals = {"comparisons": 0, "different_orders_or_ids": 0}
+        for query in queries:
+            snapshot = self.eligible()
+            existing = keyword_search(query, snapshot)
+            proposed = hybrid_search(query, snapshot)
+            totals["comparisons"] += 1
+            totals["different_orders_or_ids"] += int(existing != proposed)
+        return totals
 
 
 if __name__ == "__main__":
@@ -70,7 +74,7 @@ if __name__ == "__main__":
         {"guide", "part"},
     )
     query = "LX-20 replacement"
-    print(host.compare(query))
+    print(host.compare([query, "lamp", "lighting"]))
     pending = host.search(query, hybrid_search)
     host.allowed.remove("part")
     assert host.resolve(pending) == ["Lamp replacement"]
