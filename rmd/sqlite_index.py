@@ -225,7 +225,7 @@ class SQLiteIndex:
 
         def scored():
             for sid, rev, text, ts, raw in rows:
-                if allowed is not None and not indexed and sid not in allowed:
+                if allowed is not None and sid not in allowed:
                     continue
                 if raw is None:
                     sim = 0.0

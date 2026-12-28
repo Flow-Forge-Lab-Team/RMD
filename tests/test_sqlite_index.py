@@ -139,6 +139,18 @@ class SQLiteIndexTests(unittest.TestCase):
                 self.assertEqual([h.source_id for h in hits], [h.source_id for h in expected])
                 self.assertEqual([h.source_id for h in hits], keys)
 
+    def test_adapted_sqlite_ids_cannot_expand_eligibility(self):
+        class Key(str):
+            def __conform__(self, protocol):
+                if protocol is sqlite3.PrepareProtocol:
+                    return self.lower()
+
+        self.index.put("tools", "a", "saw", embedding=self.vector)
+        for ids in ([Key("A")], [Key("A"), *map(str, range(513))]):
+            with self.subTest(size=len(ids)):
+                hits = self.index.search("tools", "saw", eligible_ids=ids, query_embedding=self.vector)
+                self.assertEqual(hits, [])
+
     def test_restrictions(self):
         self.index.put("tools", "a", "saw", embedding=self.vector)
         for ids in ([], iter(()), {"unknown"}):
