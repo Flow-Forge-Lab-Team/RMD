@@ -211,11 +211,11 @@ class SQLiteIndex:
         )
         params: list[object] = [space, collection] if space is not None else [collection]
         indexed = allowed is not None and len(allowed) <= min(
-            self._db.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - len(params), 512
+            self._db.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 2, 512
         )
         if indexed:
             clause = "+status = 'active' AND source_id IN (" + ",".join("?" * len(allowed)) + ") ORDER BY +revision"
-            params.extend(allowed)
+            params.extend(map(str.__str__, allowed))
         else:
             clause = "status = 'active' ORDER BY revision"
         rows = self._db.execute(

@@ -151,6 +151,15 @@ class SQLiteIndexTests(unittest.TestCase):
                 hits = self.index.search("tools", "saw", eligible_ids=ids, query_embedding=self.vector)
                 self.assertEqual(hits, [])
 
+        self.index.put("tools", "A", "saw", embedding=self.vector)
+        self.index._db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 6)
+        for size in (1, 4, 5, 6):
+            ids = [Key("A"), *map(str, range(size - 1))]
+            for vector in (None, self.vector):
+                with self.subTest(size=size, vector=vector):
+                    hits = self.index.search("tools", "saw", eligible_ids=ids, query_embedding=vector)
+                    self.assertEqual([hit.source_id for hit in hits], ["A"])
+
     def test_restrictions(self):
         self.index.put("tools", "a", "saw", embedding=self.vector)
         for ids in ([], iter(()), {"unknown"}):
