@@ -18,7 +18,7 @@ Small ID selections use indexed lookups. Unrestricted and [large selections](sql
 
 Build a wheel from a reviewed commit with `python3 -m pip wheel --no-deps .`. Pin its exact version and SHA-256 digest in the application lock and retain the previous wheel and lock. Run the [offline checks](offline_quality.md) and application tests before switching versions.
 
-Opening an older SQLite index can update its schema. Pause writes, close connections and take a consistent backup before opening it with a new build. Test the upgrade on a copy. To roll back, close the new index, restore the previous build and matching backup, then replay subsequent changes and deletions from the source before serving searches. Recheck permissions and discard cached hits from the replaced database.
+Opening an older SQLite index performs a [one-way binary vector upgrade](sqlite_index.md#upgrade-an-existing-index). Upgrade every reader and writer together. Pause writes, close connections and take a consistent backup before opening it with a new build. Test the upgrade on a copy. To roll back, close the new index, restore the previous build and matching backup, then replay subsequent changes and deletions from the source before serving searches. Recheck permissions and discard cached hits from the replaced database.
 
 ## Use RMD with an existing store
 
