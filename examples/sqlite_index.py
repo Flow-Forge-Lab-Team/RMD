@@ -9,12 +9,22 @@ def main():
         path = Path(folder) / "demo.db"
         vector = Embedding("demo-v1", (1, 0))
         with SQLiteIndex(path) as index:
-            index.put("workshop", "guide", "Fix a bike", embedding=vector)
+            revision = index.put("workshop", "guide", "Fix a bike")
             index.put("workshop", "parts", "Bicycle parts")
             index.put("workshop", "draft", "Bicycle draft", status="draft")
             index.put("archive", "guide", "Bicycle history", embedding=vector)
 
         with SQLiteIndex(path) as index:
+            def synthetic(texts):
+                return {key: vector for key, text in texts.items() if text == "Fix a bike"}
+
+            for expected in (1, 0):
+                written = index.embed(
+                    "workshop", eligible={"guide": revision}, space="demo-v1",
+                    callback=synthetic, batch_size=8,
+                )
+                assert written == expected
+
             allowed = {"guide", "parts", "draft"}
             hits = index.search(
                 "workshop", "repair bicycle", query_embedding=vector, eligible_ids=allowed

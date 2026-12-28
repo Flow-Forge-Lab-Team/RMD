@@ -1,7 +1,7 @@
 import json
 import math
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -42,9 +42,17 @@ class SQLiteIndex:
                     status TEXT NOT NULL,
                     space TEXT,
                     vector TEXT,
+                    embedding_version INTEGER NOT NULL DEFAULT 0,
                     UNIQUE (collection, source_id)
                 );
             """)
+            with self._db:
+                self._db.execute("BEGIN IMMEDIATE")
+                columns = self._db.execute("PRAGMA table_info(rmd_passages)")
+                if "embedding_version" not in {row[1] for row in columns}:
+                    self._db.execute(
+                        "ALTER TABLE rmd_passages ADD COLUMN embedding_version INTEGER NOT NULL DEFAULT 0"
+                    )
         except Exception:
             self.close()
             raise
@@ -77,15 +85,7 @@ class SQLiteIndex:
         with self._db:
             if embedding is not None:
                 space = embedding.space
-                dimensions = len(embedding.values)
-                self._db.execute(
-                    "INSERT OR IGNORE INTO rmd_spaces VALUES (?, ?)", (space, dimensions)
-                )
-                stored, = self._db.execute(
-                    "SELECT dimensions FROM rmd_spaces WHERE space = ?", (space,)
-                ).fetchone()
-                if stored != dimensions:
-                    raise ValueError("Embedding dimensions must match")
+                self._check_space(space, len(embedding.values), register=True)
                 vector = json.dumps(embedding.values)
             cursor = self._db.execute(
                 """INSERT OR REPLACE INTO rmd_passages
@@ -94,6 +94,90 @@ class SQLiteIndex:
                 (*key, text, timestamp, status, space, vector),
             )
             return cursor.lastrowid
+
+    def _check_space(self, space: str, dimensions: int, *, register: bool) -> None:
+        if register:
+            self._db.execute(
+                "INSERT OR IGNORE INTO rmd_spaces VALUES (?, ?)", (space, dimensions)
+            )
+        stored = self._db.execute(
+            "SELECT dimensions FROM rmd_spaces WHERE space = ?", (space,)
+        ).fetchone()
+        if stored is not None and stored[0] != dimensions:
+            raise ValueError("Embedding dimensions must match")
+
+    def embed(
+        self,
+        collection: str,
+        *,
+        eligible: Mapping[str, int],
+        space: str,
+        callback: Callable[[dict[int, str]], Mapping[int, Embedding]],
+        batch_size: int = 32,
+    ) -> int:
+        _key(collection)
+        if not isinstance(space, str) or not space.strip():
+            raise ValueError("Embedding space must be nonempty")
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError("Batch size must be a positive integer")
+        if not isinstance(eligible, Mapping):
+            raise TypeError("Pass a mapping of source IDs to revisions")
+        selected = list(eligible.items())
+        for source_id, revision in selected:
+            _key(source_id)
+            if type(revision) is not int or not 0 < revision < 2**63:
+                raise ValueError("Invalid revision")
+
+        written = 0
+        for start in range(0, len(selected), batch_size):
+            texts = {}
+            snapshots = {}
+            for source_id, revision in selected[start:start + batch_size]:
+                row = self._db.execute(
+                    """SELECT text, embedding_version FROM rmd_passages
+                       WHERE collection = ? AND source_id = ? AND revision = ?
+                         AND status = 'active' AND space IS NOT ?""",
+                    (collection, source_id, revision, space),
+                ).fetchone()
+                if row is not None:
+                    texts[revision] = row[0]
+                    snapshots[revision] = (source_id, row[1])
+            if not texts:
+                continue
+            response = callback(texts)
+            if not isinstance(response, Mapping):
+                raise ValueError("Expected embeddings keyed by revision")
+            vectors = dict(response)
+            if vectors.keys() != snapshots.keys() or any(type(k) is not int for k in vectors):
+                raise ValueError("Embedding revisions must match the batch")
+            if any(not isinstance(v, Embedding) or v.space != space for v in vectors.values()):
+                raise ValueError("Expected embeddings in the requested space")
+            dimensions = {len(v.values) for v in vectors.values()}
+            if len(dimensions) != 1:
+                raise ValueError("Embedding dimensions must match")
+
+            with self._db:
+                self._db.execute("BEGIN IMMEDIATE")
+                updates = []
+                for revision, (source_id, version) in snapshots.items():
+                    current = self._db.execute(
+                        """SELECT 1 FROM rmd_passages
+                           WHERE collection = ? AND source_id = ? AND revision = ?
+                             AND status = 'active' AND embedding_version = ?""",
+                        (collection, source_id, revision, version),
+                    ).fetchone()
+                    if current:
+                        updates.append((space, json.dumps(vectors[revision].values), revision))
+                self._check_space(space, dimensions.pop(), register=bool(updates))
+                if updates:
+                    self._db.executemany(
+                        """UPDATE rmd_passages SET space = ?, vector = ?,
+                                  embedding_version = embedding_version + 1
+                           WHERE revision = ?""",
+                        updates,
+                    )
+                    written += len(updates)
+        return written
 
     def remove(self, collection: str, source_id: str) -> None:
         with self._db:

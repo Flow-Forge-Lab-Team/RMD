@@ -33,7 +33,49 @@ in the query space must match the query dimension. Other spaces and missing
 vectors participate through keywords alone. Without a query vector the whole
 search uses keywords. RMD makes no provider calls.
 
-The index stores text and vector together in `rmd_passages`. SQLite assigns
-a fresh autoincrement revision on every replacement. A future background
-embedding writer can condition its update on collection, source ID and the
-revision it read, discarding the result if no row matches.
+## Embed approved revisions
+
+Pass an explicit mapping of eligible source IDs to revisions from `put` or
+`Hit` in the same database and collection. Approve each revision for disclosure
+before calling `embed`. Search access alone may be insufficient.
+
+```python
+from rmd import Embedding, SQLiteIndex
+
+def synthetic(texts):
+    return {key: Embedding("demo-v1", (1, 0)) for key in texts}
+
+with SQLiteIndex(":memory:") as index:
+    revision = index.put("workshop", "guide", "Fix a bike")
+    written = index.embed(
+        "workshop",
+        eligible={"guide": revision},
+        space="demo-v1",
+        callback=synthetic,
+        batch_size=8,
+    )
+    assert written == 1
+```
+
+The callback receives a dictionary mapping integer revisions to passage text.
+Return a mapping with exactly those revision keys and one valid `Embedding`
+in the requested space per key. The batch size limits records per call
+(default 32). Limit the selection to cap total work. Empty selections,
+missing or inactive rows, stale revisions and rows already embedded in the
+requested space generate no work. A replacement needs fresh approval even
+if the text is identical.
+
+Each callback runs outside a database transaction. A successful batch
+replaces the previous vectors without changing passage revisions. RMD skips
+writes if the passage was replaced, deleted or embedded by another call in
+the meantime. Opening an older index adds an `embedding_version` counter to
+each passage so even a vector changed and then restored counts as a competing
+write. The return value counts vectors saved.
+
+Raise an exception to refuse a batch or report an outage. Callback failures
+propagate and invalid responses raise `ValueError`. The failed batch writes
+nothing and earlier batches remain committed. Use `index.search("workshop",
+"bike", eligible_ids={"guide"})` for keyword fallback. When ready, recheck
+permissions and call `embed` again with the approved revisions. The caller
+controls provider choice, timeouts, retry policy and cost. RMD schedules no
+retries and cannot retract text already sent to a callback.
