@@ -1,0 +1,76 @@
+namespace blood_rmd
+
+priv fn cosine(query: [f64], row: [f64]) -> f64 {
+    let total = 0.0
+    let correction = 0.0
+    let identical = true
+    for i in 0..query.len() {
+        let x = query[i] * row[i]
+        identical = identical && query[i] == row[i]
+        let next = total + x
+        if total.abs() >= x.abs() {
+            correction += (total - next) + x
+        } else {
+            correction += (x - next) + total
+        }
+        total = next
+    }
+    if identical { return 1.0 }
+    let dot = total + correction
+    if dot.abs() <= 8.881784197001252e-16 { return 0.0 }
+    std.num.clamp(dot, -1.0, 1.0)
+}
+
+test "cosine handles cancellation and exact matches" {
+    let q: Vec<f64> = [0.6, 0.8]
+    assert cosine(q, [0.8, -0.6]) == 0.0
+    assert cosine(q, q) == 1.0
+    assert cosine(q, [-0.6, -0.8]) == -1.0
+}
+
+@derive(Copy)
+priv struct Pick {
+    row: u64
+    first: f64
+    second: f64
+    third: f64
+}
+
+priv fn better(a: Pick, b: Pick) -> bool {
+    if a.first != b.first { return a.first > b.first }
+    if a.second != b.second { return a.second > b.second }
+    if a.third != b.third { return a.third > b.third }
+    a.row < b.row
+}
+
+priv fn token_mask(text: [u8], terms: Vec<str>) -> u64 {
+    for k in 0..terms.len() {
+        if terms[k].len() != text.len() { continue }
+        let matched = for i in 0..text.len() {
+            if std.text.ascii_lower(text[i]) != terms[k].byte(i) { break false }
+        } else { true }
+        if matched { return 1u64 << k }
+    }
+    0
+}
+
+priv fn overlap(text: [u8], terms: Vec<str>) -> u64 {
+    let bits: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        if !std.text.is_ascii_alnum(text[i]) {
+            i += 1
+            continue
+        }
+        let start = i
+        while i < text.len() && std.text.is_ascii_alnum(text[i]) { i += 1 }
+        bits |= token_mask(text[start..i], terms)
+    }
+    bits
+}
+
+test "match complete terms and reference components" {
+    let terms: Vec<str> = ["b", "ab", "42", "e"]
+    assert overlap(std.bytes.of_str("AB-42, E."), terms) == 14
+    assert overlap(std.bytes.of_str("cab/42"), terms) == 4
+}

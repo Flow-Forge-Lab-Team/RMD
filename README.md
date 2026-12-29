@@ -16,6 +16,12 @@ The example creates and reopens a temporary SQLite database. It embeds one appro
 
 The application revokes access to the parts record before passing evidence to a scripted adviser. Correcting the guide to bench 3 invalidates the old hit. Removing the guide leaves an empty search. The temporary directory is cleaned up on exit.
 
+## Optional native search
+
+Choose one engine when installing from this checkout. Run `sh native/install.sh rust` or `sh native/install.sh blood`. Both install `rmd-search` to the same location. Check the selected engine with `~/.local/bin/rmd-search --backend`.
+
+See [installation and switching](native/README.md) for requirements, standalone JSON queries and using either engine with `SQLiteIndex`. The default Python installation needs neither compiler.
+
 ## Choose an integration
 
 - **Start locally** with the [SQLite API and embedding batches](docs/sqlite_index.md). See the [integration guide](docs/integration.md) for installation, access checks, scan costs and rollback.

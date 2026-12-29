@@ -1,0 +1,302 @@
+namespace blood_rmd
+
+priv extern service Db {
+    fn line(mut bufout: [u8]) -> u64 = "db_line"
+    fn reply(json: [u8]) = "db_reply"
+    fn tx(start: i32) = "db_tx"
+    fn prepare(sql: [u8]) = "db_prepare"
+    fn bind(slot: u64, value: [u8]) = "db_bind"
+    fn next() -> i32 = "db_next"
+    fn text(col: i32, mut dest: [u8]) -> u64 = "db_text"
+    fn integer(col: i32) -> i64 = "db_int"
+    fn real(col: i32) -> f64 = "db_real"
+    fn blob(col: i32, mut dest: [f64]) -> i32 = "db_blob"
+}
+
+@derive(std.Json)
+priv struct Query {
+    collection: str
+    text: str
+    recency: bool
+    space: Option<str>
+    vector: Option<Vec<f64>>
+    eligible_ids: Option<Vec<str>>
+}
+
+@derive(std.Json)
+priv struct Hit {
+    collection: str
+    source_id: str
+    revision: i64
+    text: str
+    timestamp: f64
+}
+
+priv fn line(mut buffer: Vec<u8>) -> str needs { Db } {
+    let n = Db.line(mut buffer)
+    std.text.from_utf8_slice(buffer[0..n]) ?? ""
+}
+
+priv struct Choice {
+    rank: Pick
+    hit: Hit
+    bits: u64
+}
+
+priv fn keep_best(mut pool: Vec<Choice>, item: Choice) {
+    if pool.len() == 5 && !better(item.rank, pool[4].rank) { return }
+    for i in 0..pool.len() {
+        if pool[i].hit.text == item.hit.text {
+            if !better(item.rank, pool[i].rank) { return }
+            let _ = pool.try_remove(i)
+            break
+        }
+    }
+    pool.insert_top_k(item.clone(), 5) { a, b => better(a.rank, b.rank) }
+}
+
+priv fn normalize(values: Vec<f64>) -> Vec<f64> {
+    let scale: f64 = 0.0
+    for x in values {
+        assert x.is_finite()
+        scale = std.num.max(scale, x.abs())
+    }
+    assert scale > 0.0
+    let unit: Vec<f64> = []
+    let total: f64 = 0.0
+    let err: f64 = 0.0
+    for v in values {
+        let x = v / scale
+        unit.push(x)
+        let term = x * x
+        let next = total + term
+        err += ((total - next) + term) + x.fma(x, -term)
+        total = next
+    }
+    let norm = (total + err).sqrt()
+    for i in 0..unit.len() { unit[i] /= norm }
+    move unit
+}
+
+priv fn band(sim: f64) -> f64 {
+    let scaled = sim * 100.0
+    let low = scaled.floor()
+    if scaled - low == 0.5 {
+        let rem = sim.fma(100.0, -scaled)
+        if rem > 0.0 { return low + 1.0 }
+        if rem < 0.0 { return low }
+    }
+    scaled.round_ties_even()
+}
+
+priv fn scan(q: Query, ids: Set<str>, again: bool) needs { Db } {
+    if again && q.eligible_ids.is_none() {
+        Db.prepare("SELECT DISTINCT text FROM rmd_passages WHERE collection = ? AND status = 'active'")
+        Db.bind(1, q.collection)
+        return
+    }
+    let indexed = q.eligible_ids.is_some() && ids.len() <= 512
+    let sql = if again { "SELECT source_id,text" } else { "SELECT source_id,revision,text,timestamp," }
+    if !again {
+        sql.push(if q.space.is_some() { "CASE WHEN space = ? THEN vector END" } else { "NULL" })
+    }
+    sql.push(" FROM rmd_passages WHERE collection = ? AND ")
+    if indexed {
+        sql.push("+status = 'active' AND source_id IN (?")
+        for _ in 1..ids.len() { sql.push(",?") }
+        sql.push(") ORDER BY +revision")
+    } else {
+        sql.push("status = 'active' ORDER BY revision")
+    }
+    Db.prepare(sql)
+    let slot: u64 = 1
+    if !again {
+        if q.space is .Some(space) {
+            Db.bind(slot, space)
+            slot += 1
+        }
+    }
+    Db.bind(slot, q.collection)
+    if indexed {
+        for id in ids.items_view() {
+            slot += 1
+            Db.bind(slot, id)
+        }
+    }
+}
+
+priv fn column(col: i32, mut scratch: Vec<u8>) -> str needs { Db } {
+    let n = Db.text(col, mut scratch)
+    std.text.from_utf8_slice(scratch[0..n]) ?? { assert false
+        return "" }
+}
+
+priv fn rare(q: Query, ids: Set<str>, terms: Vec<str>, mut scratch: Vec<u8>) -> u64 needs { Db } {
+    scan(q, ids, true)
+    let counts: Vec<u64> = Vec.filled(terms.len(), 0)
+    let size: u64 = 0
+    let seen: Set<str> = Set.new()
+    while Db.next() == 1 {
+        if q.eligible_ids.is_some() && !ids.contains(column(0, mut scratch)) { continue }
+        let text = column(if q.eligible_ids.is_some() { 1 } else { 0 }, mut scratch)
+        if q.eligible_ids.is_some() && !seen.insert(text.clone()) { continue }
+        let bits = overlap(text, terms)
+        while bits != 0 {
+            counts[bits.trailing_zeros()] += 1
+            bits &= bits - 1
+        }
+        size += 1
+    }
+    let result: u64 = 0
+    for i in 0..terms.len() {
+        if counts[i] <= std.num.max(5, size / 100) { result |= 1u64 << i }
+    }
+    result
+}
+
+priv fn selected(pool: Vec<Hit>, text: str) -> bool {
+    for h in pool {
+        if h.text == text { return true }
+    }
+    false
+}
+
+priv fn search(q: Query) -> Option<Vec<Hit>> needs { Db } {
+    assert !q.collection.trim().is_empty() && q.space.is_some() == q.vector.is_some()
+    let ids: Set<str> = Set.new()
+    if q.eligible_ids is .Some(keys) {
+        for id in keys { let _ = ids.insert(id.clone()) }
+        if ids.len() == 0 { return .Some([]) }
+    }
+    let words = std.text.split_whitespace(std.text.ascii_lower_str(q.text))
+    let terms: Vec<str> = []
+    let numeric: u64 = 0
+    for word in words {
+        if terms.contains(word) { continue }
+        assert terms.len() < 64
+        for i in 0..word.len() {
+            assert std.text.is_ascii_alnum(word.byte(i))
+            if std.text.is_ascii_digit(word.byte(i)) { numeric |= 1u64 << terms.len() }
+        }
+        terms.push(word.clone())
+    }
+    let unit: Vec<f64> = if q.vector is .Some(values) { normalize(values) } else { [] }
+    let vector: Vec<f64> = Vec.filled(unit.len(), 0.0)
+    let scratch: Vec<u8> = Vec.filled(65536, 0)
+    let semantic: Vec<Choice> = []
+    let lexical: Vec<Choice> = []
+    let best: Vec<Option<Choice>> = Vec.filled(terms.len(), .None)
+    let found: u64 = 0
+    let pos: u64 = 0
+    scan(q, ids, false)
+    while Db.next() == 1 {
+        let id = column(0, mut scratch)
+        if q.eligible_ids.is_some() && !ids.contains(id) { continue }
+        let text = column(2, mut scratch)
+        let ts = Db.real(3)
+        if !std.text.is_ascii(text) { return .None }
+        assert ts.is_finite()
+        let state = Db.blob(4, mut vector)
+        if state < 0 { return .None }
+        let sim = if state == 1 { cosine(unit, vector) } else { 0.0 }
+        let bits = overlap(text, terms)
+        let stamp = if q.recency { ts } else { 0.0 }
+        let rev = Db.integer(1)
+        pos += 1
+        if sim <= 0.0 && bits == 0 { continue }
+        let hit = Hit { collection: q.collection.clone(), source_id: move id, revision: rev, text: move text, timestamp: ts }
+        if sim > 0.0 {
+            let rank = Pick { row: pos, first: if q.recency { band(sim) } else { 0.0 }, second: stamp, third: sim }
+            keep_best(mut semantic, Choice { rank, hit: hit.clone(), bits })
+        }
+        if bits == 0 { continue }
+        found |= bits
+        let rank = Pick { row: pos, first: (bits & numeric).popcount().to_f64(), second: bits.popcount().to_f64(), third: stamp }
+        let item = Choice { rank, hit: move hit, bits }
+        keep_best(mut lexical, item)
+        let left = bits
+        while left != 0 {
+            let k = left.trailing_zeros()
+            left &= left - 1
+            if best[k] is .Some(old) {
+                if !better(rank, old.rank) { continue }
+            }
+            best[k] = .Some(item.clone())
+        }
+    }
+    let chosen: Vec<Hit> = []
+    let present: u64 = 0
+    for item in semantic {
+        chosen.push(item.hit.clone())
+        present |= item.bits
+    }
+    if chosen.len() < 5 {
+        for item in lexical {
+            if !selected(chosen, item.hit.text) { chosen.push(item.hit.clone()) }
+            if chosen.len() == 5 { break }
+        }
+        return .Some(move chosen)
+    }
+    let missing = found ^ (found & present)
+    if missing == 0 { return .Some(move chosen) }
+    let important = numeric
+    if found & numeric != found { important |= rare(q, ids, terms, mut scratch) }
+    let extra: Option<Choice> = .None
+    for opt in best {
+        if opt is .Some(item) {
+            if item.bits & important & missing == 0 { continue }
+            if extra is .Some(old) {
+                if !better(item.rank, old.rank) { continue }
+            }
+            extra = .Some(item.clone())
+        }
+    }
+    if extra is .Some(item) {
+        for k in 0..5u64 {
+            let i = 4 - k
+            let retained = item.bits
+            for j in 0..5u64 {
+                if i != j { retained |= semantic[j].bits }
+            }
+            if retained & important & present == important & present {
+                let _ = chosen.try_remove(i)
+                chosen.push(item.hit.clone())
+                break
+            }
+        }
+    }
+    .Some(move chosen)
+}
+
+priv fn valid_fields(request: str) -> bool fails { std.json.Bad } {
+    let cursor = std.json.Cursor.new(std.bytes.of_str(request))
+    let seen: Set<str> = Set.new()
+    while true {
+        let .Some(field) = cursor.next_field()? else { break }
+        let key = field.key_str()?
+        if key != "collection" && key != "text" && key != "recency" &&
+           key != "space" && key != "vector" && key != "eligible_ids" { return false }
+        if !seen.insert(key) { return false }
+    }
+    true
+}
+
+priv fn serve() -> i32 needs { Db } {
+    let buffer: Vec<u8> = Vec.filled(4194304, 0)
+    while true {
+        let request = line(mut buffer)
+        if request.is_empty() { return 1 }
+        if !(valid_fields(request) ?? false) { return -1 }
+        let q = std.json.decode<Query>(request) ?? { return -1 }
+        Db.tx(1)
+        let hits = search(q)
+        Db.tx(0)
+        Db.reply(std.json.encode(hits))
+    }
+    1
+}
+
+@export("rmd_session")
+pub fn session() -> i32 {
+    provide { Db } { serve() }
+}

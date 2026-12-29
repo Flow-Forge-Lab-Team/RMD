@@ -8,6 +8,10 @@ commits independently. Leaving the block closes the connection. Keep the file
 private because it contains passage text and vectors. Before opening an older
 file, read the [one-way upgrade instructions](#upgrade-an-existing-index).
 
+To opt into [Rust or Blood search](../native/README.md), use
+`SQLiteIndex(path, search_binary="rmd-search")` with the installed command on
+PATH. The default remains Python. Both options use the same database and write API.
+
 - `put(collection, source_id, text, *, timestamp=0, status="active", embedding=None, expected_revision=None)`
   returns a new integer revision. Use nonblank string keys and consistent finite
   timestamps increasing with time. Each write replaces the entire passage,

@@ -100,17 +100,26 @@ def _upgrade(db: sqlite3.Connection) -> None:
 
 
 class SQLiteIndex:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, *, search_binary: str | Path | None = None):
+        self._native = None
         self._db = sqlite3.connect(path)
         try:
             if _needs_upgrade(self._db):
                 _upgrade(self._db)
+            if search_binary is not None:
+                from ._native import NativeSearch
+
+                database = self._db.execute("PRAGMA database_list").fetchone()[2]
+                if database:
+                    self._native = NativeSearch(search_binary, database)
         except Exception:
             self.close()
             raise
 
     def close(self) -> None:
         self._db.close()
+        if self._native is not None:
+            self._native.close()
 
     def __enter__(self):
         return self
@@ -233,6 +242,14 @@ class SQLiteIndex:
         _check_filters(required_reference, min_lexical_coverage)
         if allowed is not None and not allowed:
             return []
+        cursor = self._db.cursor()
+        if (
+            self._native is not None and required_reference is None
+            and not min_similarity and not min_lexical_coverage and not self._db.in_transaction
+        ):
+            result = self._native.search(collection, query, query_embedding, allowed, recency)
+            if result is not None:
+                return [Hit(**row) for row in result]
         space = query_embedding.space if query_embedding is not None else None
         unit = query_embedding._unit() if query_embedding is not None else ()
         qblob = _doubles(unit).tobytes() if unit else b""
@@ -247,7 +264,7 @@ class SQLiteIndex:
             params.extend(map(str.__str__, allowed))
         else:
             clause = "status = 'active' ORDER BY revision"
-        rows = self._db.execute(
+        rows = cursor.execute(
             f"SELECT source_id, revision, text, timestamp, {expr} FROM rmd_passages WHERE collection = ? AND {clause}",
             params,
         )
