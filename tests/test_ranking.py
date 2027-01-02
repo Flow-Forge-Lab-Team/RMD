@@ -137,3 +137,41 @@ class RankingTests(unittest.TestCase):
     def test_rare_term_rescue_works_without_embeddings(self):
         rows = [Candidate(i, f"paper order {i}") for i in range(65)] + [Candidate(88, "vellum")]
         self.assertEqual(rank("paper order vellum", rows), [0, 1, 2, 3, 88])
+
+    def test_recent_exact_code_outranks_older_embedded_matches(self):
+        rows = [
+            Candidate(i, f"Ref AB-23 quote {i}", timestamp=i, similarity=0.8, keyword_score=2.0)
+            for i in range(5)
+        ] + [
+            Candidate(6, "The revised quote on AB-23", timestamp=100, similarity=0.0, keyword_score=1.0),
+        ]
+        self.assertEqual(rank("AB-23 quote", rows, recency=True), [6, 4, 3, 2, 1])
+        self.assertEqual(rank("AB-23 quote", rows, recency=False), [0, 1, 2, 3, 4])
+
+        tied = [
+            Candidate("unembedded", "Ref AB-23 quote", timestamp=10, similarity=0.0),
+            Candidate("embedded", "Other AB-23 quote", timestamp=10, similarity=0.8),
+        ]
+        self.assertEqual(rank("AB-23 quote", tied, recency=True), ["embedded", "unembedded"])
+        self.assertEqual(rank("AB-23 quote", tied, recency=False), ["embedded", "unembedded"])
+
+    def test_recent_name_match_outranks_older_embedded_name_match(self):
+        rows = [
+            Candidate(
+                i, f"Northwind quote {i}", timestamp=i, similarity=0.8, keyword_score=2.0, name_match=True
+            )
+            for i in range(5)
+        ] + [
+            Candidate(
+                6, "Revised Northwind quote", timestamp=100, similarity=0.0, keyword_score=1.0, name_match=True
+            ),
+        ]
+        self.assertEqual(rank("Northwind quote", rows, recency=True), [6, 4, 3, 2, 1])
+        self.assertEqual(rank("Northwind quote", rows, recency=False), [0, 1, 2, 3, 4])
+
+        tied = [
+            Candidate("unembedded", "Northwind quote A", timestamp=10, similarity=0.0, name_match=True),
+            Candidate("embedded", "Northwind quote B", timestamp=10, similarity=0.8, name_match=True),
+        ]
+        self.assertEqual(rank("Northwind quote", tied, recency=True)[0], "embedded")
+        self.assertEqual(rank("Northwind quote", tied, recency=False)[0], "embedded")

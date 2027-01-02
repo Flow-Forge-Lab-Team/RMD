@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .matching import Embedding, _DOT, _EPS, _check_min_similarity
+from .matching import Embedding, _DOT, _EPS, _check_min_similarity, _scaled_unit
 from .ranking import Candidate, _SEP, _check_filters, _parse_query, _words, rank
 
 _BIG = sys.byteorder == "big"
@@ -93,6 +93,11 @@ def _doubles(data) -> array:
     return buf
 
 
+def _vector_blob(embedding: Embedding) -> bytes:
+    unit = embedding._unit_cache
+    return _doubles(_scaled_unit(embedding.values) if unit is None else unit).tobytes()
+
+
 def _col_token(collection: str) -> str:
     return "c" + collection.encode("utf-8").hex()
 
@@ -156,7 +161,7 @@ def _upgrade(db: sqlite3.Connection) -> None:
                         values = json.loads(vector)
                         if not isinstance(values, list):
                             raise ValueError("Expected a JSON vector")
-                        vector = _doubles(Embedding(space, tuple(values))._unit()).tobytes()
+                        vector = _vector_blob(Embedding(space, tuple(values)))
                     if vector is not None and (
                         not isinstance(vector, bytes) or not dimensions or len(vector) != 8 * dimensions
                     ):
@@ -212,6 +217,7 @@ class SQLiteIndex:
             raise
 
     def close(self) -> None:
+        self._check_not_writing()
         self._db.close()
         if self._native is not None:
             self._native.close()
@@ -275,7 +281,7 @@ class SQLiteIndex:
         space = vector = None
         if embedding is not None:
             self._check_space(embedding.space, len(embedding.values), register=True, pending=pending)
-            space, vector = embedding.space, _doubles(embedding._unit()).tobytes()
+            space, vector = embedding.space, _vector_blob(embedding)
         self._db.execute("DELETE FROM rmd_passages WHERE collection = ? AND source_id = ?", key)
         revision = self._db.execute(
             "INSERT INTO rmd_passages "
@@ -285,6 +291,20 @@ class SQLiteIndex:
         ).lastrowid
         _sync_fts(self._db, revision, text)
         return revision
+
+    def _validate_record(self, row: tuple) -> tuple[str, str, float, str, Embedding | None]:
+        if not isinstance(row, tuple) or not 2 <= len(row) <= 5:
+            raise ValueError(
+                "Each record must be a 2-to-5 tuple of (source_id, text[, timestamp[, status[, embedding]]])"
+            )
+        sid = _key(row[0])
+        text = _text(row[1])
+        ts = _timestamp(row[2] if len(row) > 2 else 0)
+        status = _text(row[3] if len(row) > 3 else "active")
+        emb = row[4] if len(row) > 4 else None
+        if emb is not None and not isinstance(emb, Embedding):
+            raise ValueError("Expected an Embedding or None")
+        return sid, text, ts, status, emb
 
     def put(
         self, collection: str, source_id: str, text: str, *, timestamp: float = 0,
@@ -303,24 +323,19 @@ class SQLiteIndex:
             return self._write_row(key, body, ts, state, embedding, pending)
 
     def put_many(self, collection: str, records: Iterable[tuple]) -> list[int]:
+        self._check_not_writing()
         col = _key(collection)
-        validated: list[tuple[str, str, float, str, Embedding | None]] = []
-        for row in records:
-            if not isinstance(row, tuple) or not 2 <= len(row) <= 5:
-                raise ValueError("Each record must be a 2-to-5 tuple of (source_id, text[, timestamp[, status[, embedding]]])")
-            sid = _key(row[0])
-            text = _text(row[1])
-            ts = _timestamp(row[2] if len(row) > 2 else 0)
-            status = _text(row[3] if len(row) > 3 else "active")
-            emb = row[4] if len(row) > 4 else None
-            if emb is not None and not isinstance(emb, Embedding):
-                raise ValueError("Expected an Embedding or None")
-            validated.append((sid, text, ts, status, emb))
-        if not validated:
+        it = iter(records)
+        try:
+            first = self._validate_record(next(it))
+        except StopIteration:
             return []
         revisions: list[int] = []
         with self._atomic_write() as pending:
-            for sid, text, ts, status, emb in validated:
+            sid, text, ts, status, emb = first
+            revisions.append(self._write_row((col, sid), text, ts, status, emb, pending))
+            for row in it:
+                sid, text, ts, status, emb = self._validate_record(row)
                 revisions.append(self._write_row((col, sid), text, ts, status, emb, pending))
         return revisions
 
@@ -357,7 +372,7 @@ class SQLiteIndex:
                     updated += db.execute(
                         "UPDATE rmd_passages SET space = ?, vector = ?, embedding_version = embedding_version + 1 "
                         "WHERE collection = ? AND source_id = ? AND revision = ? AND status = 'active' AND embedding_version = ?",
-                        (space, _doubles(vectors[rev]._unit()).tobytes(), collection, sid, rev, ver),
+                        (space, _vector_blob(vectors[rev]), collection, sid, rev, ver),
                     ).rowcount
                 if updated:
                     self._check_space(space, dim, register=True, pending=pending)

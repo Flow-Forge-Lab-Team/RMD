@@ -590,7 +590,11 @@ fn search(db: &Connection, q: &Query) -> Result<Option<Vec<Hit>>> {
             };
             offer(&mut lexical, rank, text, hit);
             if exact_codes > 0.0 {
-                offer(&mut codes, rank, text, hit);
+                let code_rank = Pick {
+                    row: rev,
+                    priority: [num_ov, exact_codes, ov_len, time_val, sim_key, 0.0],
+                };
+                offer(&mut codes, code_rank, text, hit);
             }
             let mut bits = mask;
             while bits != 0 {

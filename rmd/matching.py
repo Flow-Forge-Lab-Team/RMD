@@ -10,6 +10,13 @@ _NUM_TYPES = {int, float}
 _DOT = getattr(math, "sumprod", None) or (lambda a, b: math.fsum(map(operator.mul, a, b)))
 
 
+def _scaled_unit(values: tuple[float, ...]):
+    scale = max(map(abs, values))
+    scaled = [x / scale for x in values]
+    norm = math.hypot(*scaled)
+    return (x / norm + 0.0 for x in scaled)
+
+
 @dataclass(frozen=True, slots=True)
 class Embedding:
     space: str = field(repr=False)
@@ -33,10 +40,7 @@ class Embedding:
         cached = self._unit_cache
         if cached is not None:
             return cached
-        scale = max(map(abs, self.values))
-        scaled = [x / scale for x in self.values]
-        norm = math.hypot(*scaled)
-        unit = tuple(x / norm + 0.0 for x in scaled)
+        unit = tuple(_scaled_unit(self.values))
         object.__setattr__(self, "_unit_cache", unit)
         return unit
 

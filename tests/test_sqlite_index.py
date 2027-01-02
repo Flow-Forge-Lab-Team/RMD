@@ -319,6 +319,46 @@ class SQLiteIndexTests(unittest.TestCase):
         self.assertEqual(leaked, [])
         self.assertEqual([h.source_id for h in self.index.search("tools", "beta")], ["b"])
 
+    def test_put_many_streams_generators_rolls_back_and_skips_unit_cache(self):
+        vec = Embedding("stream-space", (3.0, 4.0))
+        cached = Embedding("stream-space", (1.0, 0.0))
+        cached._unit()
+        self.assertIsNone(vec._unit_cache)
+        self.assertIsNotNone(cached._unit_cache)
+
+        revs = self.index.put_many(
+            "tools",
+            (row for row in [("a", "alpha", 1, "active", vec), ("b", "beta", 2, "active", cached)]),
+        )
+        self.assertEqual(len(revs), 2)
+        self.assertIsNone(vec._unit_cache)
+        self.assertEqual([h.source_id for h in self.index.search("tools", "", query_embedding=vec)], ["a", "b"])
+
+        def failing_stream():
+            yield ("c", "gamma", 3, "active", Embedding("rollback-space", (1.0,)))
+            raise ValueError("stream aborted")
+
+        with self.assertRaisesRegex(ValueError, "stream aborted"):
+            self.index.put_many("tools", failing_stream())
+        self.assertEqual(self.index.search("tools", "gamma"), [])
+        self.index.put("tools", "c", "gamma", embedding=Embedding("rollback-space", (1.0, 2.0)))
+
+        for action in (
+            lambda: self.index.search("tools", "alpha"),
+            lambda: self.index.put("tools", "nested", "nested"),
+            lambda: self.index.close(),
+        ):
+            def reentrant(fn=action):
+                yield ("d", "delta")
+                fn()
+                yield ("e", "epsilon")
+
+            with self.assertRaisesRegex(RuntimeError, "already in progress"):
+                self.index.put_many("tools", reentrant())
+            self.assertEqual(self.index.search("tools", "delta"), [])
+            self.assertEqual(self.index.search("tools", "nested"), [])
+        self.assertEqual([h.source_id for h in self.index.search("tools", "alpha")], ["a"])
+
     def test_utf16_database_is_rejected(self):
         utf16_path = self.path.with_name("utf16.db")
         db = sqlite3.connect(utf16_path)

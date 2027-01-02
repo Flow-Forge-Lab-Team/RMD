@@ -175,10 +175,12 @@ def rank(
         for term in overlap:
             if term not in strongest or priority > strongest[term][0]:
                 strongest[term] = (priority, text, item.source_id)
-        if item.name_match and (best_name is None or priority > best_name[0]):
-            best_name = (priority, text, item.source_id)
-        if exact_codes:
-            _offer(codes, priority, text, item.source_id)
+        if item.name_match or exact_codes:
+            recency_priority = (num_ov, exact_codes, ov_len, time_val, sim_key, item.keyword_score, -pos)
+            if item.name_match and (best_name is None or recency_priority > best_name[0]):
+                best_name = (recency_priority, text, item.source_id)
+            if exact_codes:
+                _offer(codes, recency_priority, text, item.source_id)
 
     chosen: dict[str, Source] = {best_name[1]: best_name[2]} if best_name else {}
     protected = len(chosen)
