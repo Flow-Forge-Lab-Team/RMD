@@ -92,7 +92,7 @@ class SQLiteIndexTests(unittest.TestCase):
             """)
         db.close()
         with SQLiteIndex(legacy_path) as index:
-            self.assertEqual(index._db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(index._db.execute("PRAGMA user_version").fetchone()[0], 3)
             types = index._db.execute(
                 "SELECT revision, typeof(vector), embedding_version FROM rmd_passages ORDER BY revision"
             ).fetchall()
@@ -109,10 +109,10 @@ class SQLiteIndexTests(unittest.TestCase):
         path = self.path.with_name("future.db")
         db = sqlite3.connect(path)
         self.addCleanup(db.close)
-        db.execute("PRAGMA user_version = 3")
+        db.execute("PRAGMA user_version = 4")
         with self.assertRaisesRegex(ValueError, "version"):
             SQLiteIndex(path)
-        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
         self.assertEqual(db.execute("SELECT name FROM sqlite_master").fetchall(), [])
 
     def test_negative_zero_and_scaled_vectors_hit_unit_cutoff(self):
@@ -266,3 +266,106 @@ class SQLiteIndexTests(unittest.TestCase):
         self.index.put("tools", "b", "large saw", timestamp=2)
         self.assertEqual(self.index.search("tools", "saw")[0].source_id, "b")
         self.assertEqual(self.index.search("tools", "saw", recency=False)[0].source_id, "a")
+
+    def test_put_many_atomic_and_timestamp_validation(self):
+        revs = self.index.put_many("tools", [
+            ("a", "saw", 1, "active", self.vector),
+            ("b", "hammer", 10**20, "active", self.vector),
+        ])
+        self.assertEqual(len(revs), 2)
+        self.assertGreater(revs[1], revs[0])
+        self.assertEqual(len(self.index.search("tools", "", query_embedding=self.vector)), 2)
+        self.assertEqual(self.index.put_many("tools", []), [])
+        for bad_ts in (True, False, float("inf"), float("nan"), 10**400):
+            with self.subTest(bad_ts=bad_ts), self.assertRaises(ValueError):
+                self.index.put("tools", "bad", "text", timestamp=bad_ts)
+        with self.assertRaises(UnicodeEncodeError):
+            self.index.put("tools", "a", "\ud800")
+        self.assertEqual([h.source_id for h in self.index.search("tools", "saw")], ["a"])
+        with self.assertRaises(UnicodeEncodeError):
+            self.index.put_many("tools", [
+                ("c", "drill", 0, "active", Embedding("fresh", (1,))),
+                ("a", "\ud800"),
+            ])
+        self.assertEqual([h.source_id for h in self.index.search("tools", "saw")], ["a"])
+        self.assertEqual(self.index.search("tools", "drill"), [])
+        self.index.put("tools", "c", "drill", embedding=Embedding("fresh", (1, 0)))
+
+    def test_busy_commit_rolls_back_without_wedging(self):
+        self.index.put("tools", "a", "saw")
+        blocker = sqlite3.connect(self.path)
+        self.addCleanup(blocker.close)
+        blocker.execute("BEGIN")
+        blocker.execute("SELECT 1 FROM rmd_passages").fetchall()
+        self.index._db.execute("PRAGMA busy_timeout = 1")
+        with self.assertRaises(sqlite3.OperationalError):
+            self.index.put("tools", "a", "hammer")
+        blocker.rollback()
+        self.assertFalse(self.index._db.in_transaction)
+        self.index.put("tools", "b", "drill")
+        self.assertEqual([h.source_id for h in self.index.search("tools", "saw")], ["a"])
+        self.assertEqual([h.source_id for h in self.index.search("tools", "drill")], ["b"])
+
+    def test_reentrant_string_adapter_cannot_observe_uncommitted_writes(self):
+        leaked = []
+
+        class Trap(str):
+            def __conform__(self, protocol):
+                if protocol is sqlite3.PrepareProtocol:
+                    leaked.append("called")
+                    raise AssertionError("adapter must not execute")
+
+        self.index.put_many("tools", [("a", "alpha"), ("b", Trap("beta"))])
+        self.assertEqual(leaked, [])
+        self.assertEqual([h.source_id for h in self.index.search("tools", "beta")], ["b"])
+
+    def test_utf16_database_is_rejected(self):
+        utf16_path = self.path.with_name("utf16.db")
+        db = sqlite3.connect(utf16_path)
+        db.execute("PRAGMA encoding = 'UTF-16le'")
+        db.execute("CREATE TABLE t (x INTEGER)")
+        db.commit()
+        db.close()
+        with self.assertRaisesRegex(ValueError, "UTF-8"):
+            SQLiteIndex(utf16_path)
+
+    def test_fts5_multilingual_matches_scan_and_isolates_collections(self):
+        cases = [
+            ("ko", "서울역 창고 열쇠", "창고"),
+            ("ja", "ガス 点検 メーター", "ガス"),
+            ("ru", "новый ёж и йога", "новый"),
+            ("el", "άνοιξη στην Αθήνα", "άνοιξη"),
+            ("he", "שָׁלוֹם עוֹלָם", "שלום"),
+            ("ar", "اللغة العَرَبِيَّة", "العربية"),
+            ("uk", "їжак у саду", "їжак"),
+            ("hi", "नमस्ते दुनिया", "नमस्ते"),
+            ("ntl", "ᦰ marker", "ᦰ"),
+            ("de", "Straße guide", "strasse"),
+            ("fr", "Café_MX-13/A.2", "cafe"),
+            ("code", "Station QX-17/B.4 log", "QX-17/B.4"),
+            ("hyphen", "local-first journal", "local-first"),
+        ]
+        rows = [(f"id-{i}", f"item {i} BN-{i}", 0, "active", self.vector) for i in range(600)]
+        for sid, text, _ in cases:
+            rows.append((sid, text))
+        self.index.put_many("tools", rows)
+        self.index.put_many("other", [("o1", "item 550 BN-550"), ("o2", "Straße guide")])
+        self.assertEqual([h.source_id for h in self.index.search("tools", "MX-13/A.2")], ["fr"])
+        for sid, _, query in cases:
+            with self.subTest(sid=sid, query=query):
+                fts_hits = self.index.search("tools", query)
+                wide_scope = [sid] + [f"id-{i}" for i in range(550)]
+                fts_scoped = self.index.search("tools", query, eligible_ids=wide_scope)
+                mid_scope = [sid] + [f"id-{i}" for i in range(35)]
+                scan_mid = self.index.search("tools", query, eligible_ids=mid_scope)
+                scan_one = self.index.search("tools", query, eligible_ids=[sid])
+                self.assertEqual([h.source_id for h in fts_hits], [sid])
+                self.assertEqual(fts_scoped, fts_hits)
+                self.assertEqual(scan_mid, fts_hits)
+                self.assertEqual(scan_one, fts_hits)
+        self.assertEqual([h.source_id for h in self.index.search("tools", "BN-550")], ["id-550"])
+        self.assertEqual([h.source_id for h in self.index.search("other", "BN-550")], ["o1"])
+        self.assertEqual(self.index.search("tools", "BN-999"), [])
+        scope = [f"id-{i}" for i in range(550)]
+        hits = self.index.search("tools", "", query_embedding=self.vector, eligible_ids=scope)
+        self.assertEqual([h.source_id for h in hits], [f"id-{i}" for i in range(5)])

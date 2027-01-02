@@ -1,17 +1,8 @@
 import re
 
 from examples.accuracy_corpus import CALIBRATION, EVALUATION
-from examples.retrieval_eval import Scores, embed
+from examples.retrieval_eval import Scores, check_hits, embed, populate
 from rmd import SQLiteIndex, tokens
-
-
-def populate(index, corpus, embed=embed):
-    for time, (key, text) in enumerate(corpus.passages.items()):
-        index.put(corpus.collection, key, text, timestamp=time, embedding=embed(text))
-    index.put(corpus.collection, "old", corpus.archived, status="archived",
-              timestamp=100, embedding=embed(corpus.archived))
-    index.put(corpus.collection, "private", corpus.restricted,
-              timestamp=101, embedding=embed(corpus.restricted))
 
 
 def evaluate(index, corpora, embed=embed, threshold=0.6, *, semantic_only=False,
@@ -27,10 +18,7 @@ def evaluate(index, corpora, embed=embed, threshold=0.6, *, semantic_only=False,
                 query_embedding=embed(query), min_similarity=threshold,
                 required_reference=reference[0] if reference else None, min_lexical_coverage=coverage,
             )
-            for hit in hits:
-                if (hit.collection != corpus.collection or hit.source_id not in corpus.passages
-                        or hit.text != corpus.passages[hit.source_id]):
-                    raise ValueError(f"{query}: forbidden hit {hit.collection}/{hit.source_id}")
+            check_hits(corpus, hits, query)
             if rerank:
                 terms = tokens(query)
                 hits = sorted(hits, key=lambda hit: len(terms & tokens(hit.text)), reverse=True)

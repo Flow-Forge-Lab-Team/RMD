@@ -8,7 +8,7 @@ commits independently. Leaving the block closes the connection. Keep the file
 private because it contains passage text and vectors. Before opening an older
 file, read the [one-way upgrade instructions](#upgrade-an-existing-index).
 
-To opt into [Rust or Blood search](../native/README.md), use
+To opt into [native Rust search](../native/README.md), use
 `SQLiteIndex(path, search_binary="rmd-search")` with the installed command on
 PATH. The default remains Python. Both options use the same database and write API.
 
@@ -16,6 +16,12 @@ PATH. The default remains Python. Both options use the same database and write A
   returns a new integer revision. Use nonblank string keys and consistent finite
   timestamps increasing with time. Each write replaces the entire passage,
   including its status and optional vector. Omitting the vector clears it.
+- `put_many(collection, records)` inserts or replaces an iterable of
+  `(source_id, text[, timestamp[, status[, embedding]]])` tuples in a single
+  atomic SQLite transaction and returns the new revisions only after commit.
+  Duplicate source IDs in one call keep the last record (earlier returned
+  revisions are immediately superseded). Use it for bulk indexing instead of
+  per-row commits.
 - `remove(collection, source_id, *, expected_revision=None)` deletes that passage if present.
 - `search(collection, query, *, query_embedding=None, eligible_ids=None, recency=True, min_similarity=0, required_reference=None, min_lexical_coverage=0)`
   returns up to five immutable `Hit` objects with `collection`, `source_id`,
@@ -25,12 +31,14 @@ PATH. The default remains Python. Both options use the same database and write A
 
 Use [required_reference](../README.md#require-an-exact-reference) for literal identifier lookups.
 Set [min_lexical_coverage](../README.md#tune-keyword-matches) to limit partial keyword matches.
-Search selects active rows in the exact collection. Small ID selections use
-the collection and source ID index. Unrestricted searches and selections
-above 512 IDs or the available SQLite parameter limit scan active rows in
-revision order using the active-revision index and filter in Python before
-constructing candidates. Only eligible IDs reach ranking, including its rarity
-calculation. Pass an iterable of source IDs.
+Search selects active rows in the exact collection. Keyword-only searches use
+`json_each` up to 2,048 eligible IDs and SQLite FTS5 for larger or unrestricted
+scopes; SQLite must be built with FTS5 and JSON support, and databases must use
+UTF-8 encoding. Vector searches use the collection and source ID index via
+`json_each` up to 16,384 eligible IDs; larger selections and unrestricted
+vector searches scan active rows in revision order using the partial
+active-revision index and filter before ranking. Only eligible IDs reach ranking,
+including its rarity calculation. Pass an iterable of source IDs.
 An empty iterable allows nothing. A bare string raises `TypeError`. Omit the
 restriction or use `None` only when the whole active collection is authorized.
 If access lookup fails, return no evidence. Before using a hit, recheck current
@@ -106,22 +114,27 @@ retries and cannot retract text already sent to a callback.
 
 ## Upgrade an existing index
 
-Opening a dedicated RMD file upgrades it to format 2 automatically. **The
+Opening a dedicated RMD file upgrades it to format 3 automatically. **The
 upgrade is one-way.** Stop all readers and writers, close their connections,
 take a consistent backup and test the upgrade on a copy. Allow disk space
 for SQLite's transaction journal. Upgrade all processes before resuming
 access. To roll back, [restore the matching backup and previous build](integration.md#upgrade-and-roll-back).
 
-The first open takes a write lock and converts JSON embeddings to little-endian
-float64 unit vectors in batches of 64 rows. This uses the stored numbers and
-requires no model calls. It preserves passage revisions and embedding versions,
-clears obsolete cache values and keeps any existing binary vectors. All batches
-and the change to `PRAGMA user_version = 2` commit together. If conversion fails,
-the changes roll back. Correct the source of the error before retrying.
+The first open takes a write lock, converts any legacy JSON embeddings to
+little-endian float64 unit vectors in batches of 64 rows, builds the FTS5
+keyword index and partial active index, and advances `PRAGMA user_version = 3`
+atomically. This uses stored data and requires no model calls. Building the
+FTS5 index increases database file size (roughly 2–3× for text-only indexes).
+It preserves passage revisions and embedding versions, clears obsolete cache
+values and keeps any existing binary vectors. Write through `SQLiteIndex`
+rather than direct SQL so non-ASCII FTS entries stay folded. If conversion
+fails, the changes roll back. Correct the source of the error before retrying.
 
-Older readers cannot reliably interpret the new format. SQLite triggers
-reject attempts to insert or update JSON vectors with `sqlite3.IntegrityError`.
-They do not prevent vector-free writes or deletions. Never mix client versions.
+Older readers and previously installed `rmd-search` binaries cannot read format 3
+databases; rebuild the optional native binary with `sh native/install.sh` when
+upgrading. SQLite triggers reject attempts to insert or update JSON vectors with
+`sqlite3.IntegrityError`. They do not prevent vector-free writes or deletions.
+Never mix client versions.
 
 SQLite reuses freed pages internally. The file may keep its original size.
 To return space to the filesystem, schedule an optional `VACUUM` on the
@@ -147,7 +160,7 @@ to select the volume.
 
 ```sh
 python3 -m examples.sqlite_scale --rows 1000
-python3 -m examples.sqlite_scale --rows 10000
+python3 -m examples.sqlite_scale --rows 10000 --batch --binary rmd-search
 python3 -m examples.sqlite_scale --rows 100000
 ```
 
@@ -165,7 +178,9 @@ input generation and reference scoring), file size and process peak RSS
 in bytes on Linux and macOS. RSS includes setup and reference data. Each
 query repeats after one untimed warmup. The default 20 timed samples give
 a median and nearest-rank p95 in milliseconds. Use `--samples` to change
-the count. Short runs are useful for smoke checks only. Compare identical
+the count, `--batch` to time `put_many` bulk writes, `--binary` to test an
+installed `rmd-search` executable, and `--min-similarity` to test a cosine
+threshold. Short runs are useful for smoke checks only. Compare identical
 sizes, sample counts, hardware, Python and SQLite builds. Inspect ordered
 IDs before interpreting latency differences. The workload measures warm
 repeated searches, without concurrent writers or model inference.

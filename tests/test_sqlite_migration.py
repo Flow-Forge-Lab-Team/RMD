@@ -56,7 +56,7 @@ class SQLiteMigrationTests(unittest.TestCase):
                 (5, "active", 4, _HORIZONTAL, None, None),
                 (9, "inactive", 4, _VERTICAL, None, None),
             ])
-            self.assertEqual(self.db.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertEqual(self.db.execute("PRAGMA user_version").fetchone(), (3,))
 
     def test_clears_duplicate_and_stale_caches_once(self):
         self.seed()
@@ -76,8 +76,35 @@ class SQLiteMigrationTests(unittest.TestCase):
     def test_blob_only_draft_without_cache_columns(self):
         self.seed(draft=True)
         with SQLiteIndex(self.path):
-            self.assertEqual(self.db.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertEqual(self.db.execute("PRAGMA user_version").fetchone(), (3,))
             self.assertEqual(self.db.execute("SELECT vector FROM rmd_passages").fetchall(), [(_VERTICAL,)])
+
+    def test_migrates_v2_database_to_v3_with_fts5(self):
+        self.db.executescript("""
+            CREATE TABLE rmd_spaces (space TEXT PRIMARY KEY, dimensions INTEGER NOT NULL);
+            INSERT INTO rmd_spaces VALUES ('demo', 2);
+            CREATE TABLE rmd_passages (
+                revision INTEGER PRIMARY KEY AUTOINCREMENT, collection TEXT NOT NULL,
+                source_id TEXT NOT NULL, text TEXT NOT NULL, timestamp REAL NOT NULL,
+                status TEXT NOT NULL, space TEXT, vector BLOB,
+                embedding_version INTEGER NOT NULL DEFAULT 0, UNIQUE (collection, source_id)
+            );
+            CREATE INDEX rmd_active_revisions ON rmd_passages (collection, status, revision);
+            PRAGMA user_version = 2;
+        """)
+        with self.db:
+            self.db.execute(
+                "INSERT INTO rmd_passages VALUES (5, 'tools', 'a', 'Straße BN-42', 0, 'active', 'demo', ?, 1)",
+                (_HORIZONTAL,),
+            )
+        with SQLiteIndex(self.path) as index:
+            self.assertEqual(self.db.execute("PRAGMA user_version").fetchone(), (3,))
+            self.assertEqual([h.source_id for h in index.search("tools", "strasse")], ["a"])
+            self.assertEqual([h.source_id for h in index.search("tools", "BN-42")], ["a"])
+            index.put("tools", "b", "new lamp")
+            self.assertEqual([h.source_id for h in index.search("tools", "lamp")], ["b"])
+            index.remove("tools", "b")
+            self.assertEqual(index.search("tools", "lamp"), [])
 
     def test_invalid_json_rolls_back_vectors_and_cache_cleanup(self):
         self.seed()

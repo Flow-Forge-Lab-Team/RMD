@@ -1,28 +1,27 @@
-# Install one native search engine
+# Install native Rust search
 
-Choose **Rust** or **Blood** when installing from the checkout. Both build the same `rmd-search` command for read-only access to an existing RMD version 2 SQLite index. The executable runs without Python. The Python package remains available separately for indexing, upgrades, embedding and decision support.
+Build the optional [Rust](rust/main.rs) `rmd-search` executable from this checkout for read-only access to an RMD version 3 SQLite index. Rebuild it with `sh native/install.sh` when upgrading from a version 2 index. The executable runs without Python. The Python package remains available separately for indexing, upgrades, embedding and decision support.
 
-## Build and switch
+## Build and install
 
-Run one command from the checkout. Both paths need a C compiler. These builds were tested on Apple silicon with macOS.
+Requires Rust with Cargo (tested with 1.101.0) and a C compiler; Cargo builds bundled SQLite with FTS5 and JSON support.
 
-| Engine | Command | Build requirements |
-| --- | --- | --- |
-| [Rust](rust/main.rs) | `sh native/install.sh rust` | Rust with Cargo, tested with 1.101.0. Cargo builds bundled SQLite. |
-| [Blood](blood/search.blood) | `sh native/install.sh blood` | Blood 0.0.26 and system SQLite headers and library. The [C adapter](blood/sql.c) provides SQLite and stream I/O. |
+```sh
+sh native/install.sh
+```
 
-The installer builds only the chosen engine. By default it installs to `$HOME/.local/bin/rmd-search`. Set `PREFIX` to choose a different destination, for example `PREFIX="$VIRTUAL_ENV" sh native/install.sh rust` inside an activated virtual environment.
+By default this installs to `$HOME/.local/bin/rmd-search`. Set `PREFIX` to choose a different destination, for example `PREFIX="$VIRTUAL_ENV" sh native/install.sh` inside an activated virtual environment.
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 rmd-search --backend
 ```
 
-To switch, run the other install command with the same prefix. The installer verifies the new executable before replacing the previous one. Reopen running clients to use the new engine. No database conversion is needed. For a Python-only setup, omit the native installation and the `search_binary` argument.
+For a Python-only setup, omit the native installation and the `search_binary` argument.
 
 ## Use the Python API
 
-Install the Python package with `python3 -m pip install .` from the checkout. Pass a trusted executable path or a command on a trusted PATH. The same Python code works with either installation.
+Install the Python package with `python3 -m pip install .` from the checkout. Pass a trusted executable path or a command on a trusted PATH.
 
 ```python
 from rmd import SQLiteIndex
@@ -35,9 +34,9 @@ with SQLiteIndex("workshop.db", search_binary="rmd-search") as index:
 
 The first supported search starts a local process that reads the index through its own SQLite connection. Closing the index closes the process. Missing executables and unexpected failures raise errors. The default `SQLiteIndex(path)` continues to use only Python.
 
-The native engines handle ASCII passages and up to 64 distinct alphanumeric query terms separated by whitespace. They support optional vectors, recency, eligible IDs, deduplication and rare-term replacement. Extremely close cosine scores can rank differently due to floating-point rounding.
+The Rust engine handles ASCII queries and passages (including punctuation, compound codes, `min_similarity`, `required_reference` and `min_lexical_coverage`), optional vectors, recency, eligible IDs, FTS5 keyword lookups, deduplication and rare-term replacement.
 
-Python handles in-memory databases, open write transactions, non-ASCII passages, complex queries, required references, positive cutoffs and requests larger than 4 MiB. Blood also defers IDs or passages over 64 KiB to Python. A fallback can require another scan. Keep the [same permission checks](../docs/integration.md#start-with-a-standalone-index) with either engine.
+Python handles in-memory databases, open write transactions, non-ASCII queries or passages, queries with more than 64 distinct terms or parts, incompatible stored vectors and requests larger than 4 MiB. A fallback can require another scan. Both engines use compensated floating-point arithmetic, though extremely close score ties near rounding boundaries can still break differently across toolchains. Keep the [same permission checks](../docs/integration.md#start-with-a-standalone-index) with either engine.
 
 ## Use the command directly
 
@@ -47,14 +46,14 @@ With the example database above, send one JSON object per line. Each response is
 printf '%s\n' '{"collection":"tools","text":"lamp","recency":true,"eligible_ids":["lamp"]}' | rmd-search workshop.db
 ```
 
-Supply `collection`, `text` and `recency`. For semantic search include both `space` and `vector`, a nonempty finite nonzero array of the correct dimension. An empty `eligible_ids` list allows nothing. Omitting the field or passing `null` allows every active record in the collection. Derive scope from current permissions, then recheck access and revision before using a hit.
+Supply `collection`, `text` and `recency`. Optional fields are `space` and `vector` (a nonempty finite nonzero array of the correct dimension), `eligible_ids` (`[]` allows nothing; omitting or `null` allows every active record in the collection), `min_similarity`, `required_reference` and `min_lexical_coverage`. Derive scope from current permissions, then recheck access and revision before using a hit.
 
-A `null` response means the request needs the Python path, including for non-ASCII passages or an incompatible stored vector. Check exit status as well. Blood exits with status 3 if a field exceeds its buffer. Invalid requests can end the stream. Never retry by dropping eligibility or other filters.
+A `null` response means the request needs the Python path, including for non-ASCII passages or an incompatible stored vector. Check exit status as well. Invalid requests can end the stream. Never retry by dropping eligibility or other filters.
 
-## Verify the selected install
+## Verify the install
 
 ```sh
 RMD_SEARCH="$(command -v rmd-search)" python3 -m unittest discover -s tests
 ```
 
-This includes 80 seeded comparisons against Python, checks that search leaves the database unchanged and exercises restricted searches and updates. With no `RMD_SEARCH`, the suite skips tests that require a compiled executable.
+This compares Rust results against Python across seeded queries, filters and standalone JSON requests, checks that search leaves the database unchanged and exercises restricted searches and updates. With no `RMD_SEARCH`, the suite skips tests that require a compiled executable.

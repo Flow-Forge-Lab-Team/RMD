@@ -8,7 +8,7 @@ keyword: macro recall@5 85.71%, first-hit accuracy 22/28 (78.57%)
   correction: macro recall@5 100.00%, first-hit accuracy 2/2 (100.00%)
   duplicate: macro recall@5 100.00%, first-hit accuracy 2/2 (100.00%)
   isolation: macro recall@5 100.00%, first-hit accuracy 2/2 (100.00%)
-  unanswerable false positives: 4/10 (40.00%)
+  unanswerable false positives: 2/10 (20.00%)
   forbidden hits: 0
 
 semantic-only: macro recall@5 82.14%, first-hit accuracy 21/28 (75.00%)
@@ -30,5 +30,5 @@ hybrid: macro recall@5 100.00%, first-hit accuracy 24/28 (85.71%)
   correction: macro recall@5 100.00%, first-hit accuracy 2/2 (100.00%)
   duplicate: macro recall@5 100.00%, first-hit accuracy 2/2 (100.00%)
   isolation: macro recall@5 100.00%, first-hit accuracy 2/2 (100.00%)
-  unanswerable false positives: 4/10 (40.00%)
+  unanswerable false positives: 2/10 (20.00%)
   forbidden hits: 0

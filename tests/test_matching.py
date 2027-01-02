@@ -52,6 +52,13 @@ class MatchingTests(unittest.TestCase):
         values.clear()
         rows = [(Candidate(1, "tiny"), vector(5e-324, 5e-324))]
         self.assertEqual(match("other", query, rows), [1])
+        self.assertEqual(match("other", vector(1, 0), rows, min_similarity=0.7), [1])
+        self.assertEqual(match("other", vector(1, 0), rows, min_similarity=0.8), [])
+        scaled = [
+            (Candidate("base", "base"), vector(1, 9)),
+            (Candidate("triple", "triple"), vector(3, 27)),
+        ]
+        self.assertEqual(match("other", vector(1, 9), scaled, min_similarity=1), ["base", "triple"])
 
     def test_invalid_embeddings(self):
         invalid = [(), (True,), (0, 0), ("private",), (10**500,)]

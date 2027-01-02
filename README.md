@@ -18,9 +18,9 @@ The application revokes access to the parts record before passing evidence to a 
 
 ## Optional native search
 
-Choose one engine when installing from this checkout. Run `sh native/install.sh rust` or `sh native/install.sh blood`. Both install `rmd-search` to the same location. Check the selected engine with `~/.local/bin/rmd-search --backend`.
+Build the optional Rust engine from this checkout with `sh native/install.sh`. Check the installed binary with `~/.local/bin/rmd-search --backend`.
 
-See [installation and switching](native/README.md) for requirements, standalone JSON queries and using either engine with `SQLiteIndex`. The default Python installation needs neither compiler.
+See [native/README.md](native/README.md) for requirements, standalone JSON queries and using the binary with `SQLiteIndex`. The default Python installation needs no compiler.
 
 ## Choose an integration
 
@@ -43,7 +43,7 @@ assert rank("replacement for LX-20", records) == ["part", "guide", "manual"]
 
 For `rank`, the caller supplies eligible candidates and any similarity scores. A positive similarity admits a semantic match. Keyword matches work without vectors. Higher keyword scores break ties. Use consistent timestamps, increasing with time, or pass `recency=False` to ignore them.
 
-`rank` returns up to five source IDs, deduplicating exact passage text. Use a stable ID per passage. The best caller-confirmed `name_match=True` with matching terms gets first priority, followed by hyphenated reference numbers, semantic results and keyword matches. A missing number or uncommon term can replace one result when doing so preserves a confirmed name match and all numbers, reference codes and rare terms already represented. Ties keep input order.
+`rank` returns up to five source IDs, deduplicating exact passage text. Use a stable ID per passage. The best caller-confirmed `name_match=True` with matching terms gets first priority, followed by exact compound reference codes, semantic results (with lexical overlap breaking ties inside a recency band) and keyword matches (retaining positive similarity below any cutoff). Alphanumeric compound query codes require either the exact compound or all of its parts to match. A missing number or uncommon term can replace one result when doing so preserves a confirmed name match and all numbers, exact reference codes and rare terms already represented. Ties keep input order.
 
 By default RMD counts distinct candidate texts for rarity. To limit memory use on a large stream, pass `distinct_texts=` a separate iterable of unique, authorized texts. RMD reads it only when it needs term frequencies. The caller must filter both inputs before ranking and recheck access before resolving the returned IDs.
 

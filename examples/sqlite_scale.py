@@ -20,25 +20,57 @@ def peak_rss_bytes():
     return rss if sys.platform == "darwin" else rss * 1024
 
 
-def populate(index, size, query):
+def _unit(values):
+    scale = max(abs(x) for x in values)
+    scaled = [x / scale for x in values]
+    norm = math.hypot(*scaled)
+    return [x / norm for x in scaled]
+
+
+def populate(index, size, query, *, batch=False):
     rng = Random(843)
-    norm = math.hypot(*query.values)
+    q_unit = _unit(query.values)
     scores = {}
     write_seconds = 0
-    for i in range(size):
-        key = str(i)
-        vector = Embedding(query.space, tuple(rng.random() for _ in query.values))
-        dot = math.fsum(x * y for x, y in zip(query.values, vector.values))
-        scores[key] = dot / (norm * math.hypot(*vector.values))
-        text = f"Service log for beacon{i}. Check the reflector and calibrate the sensor at station {i % 89}."
+    if batch:
+        superseded = []
+        active = []
+        reinsert = []
+        for i in range(size):
+            key = str(i)
+            vector = Embedding(query.space, tuple(rng.random() for _ in query.values))
+            v_unit = _unit(vector.values)
+            scores[key] = math.fsum(x * y for x, y in zip(q_unit, v_unit))
+            text = f"Service log for beacon{i}. Check the reflector and calibrate the sensor at station {i % 89}."
+            if i % 100 == 0:
+                superseded.append((key, "Superseded instructions", 0, "active", query))
+            active.append((key, text, 0, "active", vector))
+            if i % 100 == 1:
+                reinsert.append((key, text, 0, "active", vector))
         start = perf_counter()
-        if i % 100 == 0:
-            index.put("lab", key, "Superseded instructions", embedding=query)
-        index.put("lab", key, text, embedding=vector)
-        if i % 100 == 1:
+        if superseded:
+            index.put_many("lab", superseded)
+        index.put_many("lab", active)
+        for key, _, _, _, _ in reinsert:
             index.remove("lab", key)
+        if reinsert:
+            index.put_many("lab", reinsert)
+        write_seconds = perf_counter() - start
+    else:
+        for i in range(size):
+            key = str(i)
+            vector = Embedding(query.space, tuple(rng.random() for _ in query.values))
+            v_unit = _unit(vector.values)
+            scores[key] = math.fsum(x * y for x, y in zip(q_unit, v_unit))
+            text = f"Service log for beacon{i}. Check the reflector and calibrate the sensor at station {i % 89}."
+            start = perf_counter()
+            if i % 100 == 0:
+                index.put("lab", key, "Superseded instructions", embedding=query)
             index.put("lab", key, text, embedding=vector)
-        write_seconds += perf_counter() - start
+            if i % 100 == 1:
+                index.remove("lab", key)
+                index.put("lab", key, text, embedding=vector)
+            write_seconds += perf_counter() - start
     index.put("lab", "draft", "beacon0 draft", embedding=query, status="draft")
     index.put("other", "remote", "beacon0 elsewhere", embedding=query)
     return scores, write_seconds
@@ -62,7 +94,7 @@ def measure(search, expected, samples):
     }
 
 
-def benchmark(size=1000, samples=20):
+def benchmark(size=1000, samples=20, *, search_binary=None, min_similarity=0, batch=False):
     if size < 10 or samples < 1:
         raise ValueError("Use at least 10 rows and one timed sample")
     rng = Random(29)
@@ -70,22 +102,27 @@ def benchmark(size=1000, samples=20):
     with TemporaryDirectory() as folder:
         path = Path(folder) / "scale.db"
         with SQLiteIndex(path) as index:
-            scores, seconds = populate(index, size, query)
+            scores, seconds = populate(index, size, query, batch=batch)
         results = {
             "rows": size, "samples": samples, "write_seconds": round(seconds, 4),
             "database_bytes": path.stat().st_size,
         }
-        with SQLiteIndex(path) as index:
+        with SQLiteIndex(path, search_binary=search_binary) as index:
             results["keyword"] = measure(
                 lambda: index.search("lab", "beacon0"), ["0"], samples
             )
             for label, count in (("one", 1), ("tenth", size // 10), ("full", size)):
                 scope = None if count == size else {str(i) for i in range(count)}
-                expected = sorted((str(i) for i in range(count)), key=scores.get, reverse=True)[:5]
+                expected = sorted(
+                    (str(i) for i in range(count) if scores[str(i)] > 0 and scores[str(i)] >= min_similarity),
+                    key=scores.get,
+                    reverse=True,
+                )[:5]
 
                 def search():
                     return index.search(
-                        "lab", "alignment", eligible_ids=scope, query_embedding=query, recency=False
+                        "lab", "alignment", eligible_ids=scope, query_embedding=query,
+                        recency=False, min_similarity=min_similarity,
                     )
 
                 results[label] = measure(search, expected, samples)
@@ -97,5 +134,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--rows", type=int, default=1000)
     parser.add_argument("--samples", type=int, default=20)
+    parser.add_argument("--binary", default=None)
+    parser.add_argument("--min-similarity", type=float, default=0)
+    parser.add_argument("--batch", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(benchmark(args.rows, args.samples), indent=2))
+    print(json.dumps(
+        benchmark(
+            args.rows, args.samples, search_binary=args.binary,
+            min_similarity=args.min_similarity, batch=args.batch,
+        ),
+        indent=2,
+    ))

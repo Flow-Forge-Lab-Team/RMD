@@ -179,3 +179,13 @@ class EmbedTests(unittest.TestCase):
             written = index.embed("tools", eligible={"a": 1}, space="demo", callback=self.fake)
             self.assertEqual(written, 1)
             self.assertEqual(index.search("tools", "", query_embedding=self.vector)[0].revision, 1)
+
+    def test_fills_batches_across_already_embedded_rows(self):
+        c = self.index.put("tools", "c", "drill", embedding=self.vector)
+        d = self.index.put("tools", "d", "wrench", embedding=self.vector)
+        e = self.index.put("tools", "e", "plier")
+        eligible = {"c": c, "a": self.a, "d": d, "b": self.b, "e": e}
+        callback = Mock(side_effect=self.fake)
+        written = self.index.embed("tools", eligible=eligible, space="demo", callback=callback, batch_size=2)
+        self.assertEqual(written, 3)
+        self.assertEqual([set(call.args[0]) for call in callback.call_args_list], [{self.a, self.b}, {e}])

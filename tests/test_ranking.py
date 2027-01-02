@@ -95,3 +95,45 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(rank(query, rows), list(range(5)))
         rows[4] = Candidate(4, "RF-3 copy")
         self.assertEqual(rank(query, rows), [0, 1, 2, 3, 42])
+
+    def test_compound_query_code_rejects_partial_prefix_or_number_only(self):
+        rows = [Candidate("buoy", "BN-42 marker buoy"), Candidate("bell", "BN-24 bell")]
+        self.assertEqual(rank("BN-99", rows), [])
+        self.assertEqual(rank("lookup AP-42", rows), [])
+        self.assertEqual(rank("42", rows), ["buoy"])
+        self.assertEqual(rank("BN-42/A", [Candidate("a", "BN-42/A"), Candidate("b", "BN-42 A")]), ["a", "b"])
+
+    def test_slash_and_dot_codes_get_code_priority(self):
+        rows = neighbors() + [Candidate("slash", "Batch LOT/42"), Candidate("dot", "Spec REV.12")]
+        self.assertEqual(rank("LOT/42 REV.12", rows)[:2], ["slash", "dot"])
+
+    def test_exact_code_survives_split_component_rescue(self):
+        rows = [Candidate(i, f"RF-{i}") for i in range(5)] + [Candidate(9, "oak RF 4")]
+        self.assertEqual(rank("RF-0 RF-1 RF-2 RF-3 RF-4 oak", rows), [0, 1, 2, 3, 4])
+
+    def test_pure_letter_hyphenated_query_matches_components(self):
+        rows = [
+            Candidate("both", "local-first store"),
+            Candidate("part", "local cache"),
+            Candidate("other", "remote queue"),
+        ]
+        self.assertEqual(rank("local-first", rows), ["both", "part"])
+        self.assertEqual(rank("local-first", rows, min_lexical_coverage=1), ["both"])
+
+    def test_lexical_overlap_breaks_ties_within_semantic_band(self):
+        rows = [
+            Candidate("exact", "Inspect north locker valve", timestamp=1, similarity=0.654),
+            Candidate("partial", "Inspect south locker valve", timestamp=2, similarity=0.654),
+        ]
+        self.assertEqual(rank("locker valve north", rows), ["exact", "partial"])
+
+    def test_subthreshold_similarity_ranks_lexical_matches(self):
+        rows = [
+            Candidate("relevant", "Clean brass kettle lid", timestamp=1, similarity=0.36),
+            Candidate("newer", "Polish copper kettle spout", timestamp=9, similarity=0.12),
+        ]
+        self.assertEqual(rank("boil water kettle", rows, min_similarity=0.6), ["relevant", "newer"])
+
+    def test_rare_term_rescue_works_without_embeddings(self):
+        rows = [Candidate(i, f"paper order {i}") for i in range(65)] + [Candidate(88, "vellum")]
+        self.assertEqual(rank("paper order vellum", rows), [0, 1, 2, 3, 88])
