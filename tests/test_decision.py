@@ -53,9 +53,12 @@ class DecisionTests(unittest.TestCase):
 
     def test_rejects_ambiguous_or_empty_evidence(self):
         callback = Mock()
-        for evidence in ([PAPER, PAPER], [Evidence(" ", "text")], [Evidence("id", " ")]):
+        for evidence in ([PAPER, PAPER], [Evidence(" ", "text")], [Evidence("id", " ")], [Evidence("id", 123)]):
             with self.assertRaises(ValueError):
                 decide(QUERY, evidence, as_of=TODAY, decision_fn=callback)
+        from datetime import datetime
+        with self.assertRaises(TypeError):
+            decide(QUERY, [PAPER], as_of=datetime(2026, 5, 1), decision_fn=callback)
         callback.assert_not_called()
 
     def test_rejects_malformed_or_unsupported_decisions(self):

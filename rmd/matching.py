@@ -6,36 +6,45 @@ from dataclasses import dataclass, field
 from .ranking import Candidate, Source, rank
 
 _EPS = 4 * math.ulp(1.0)
+_NUM_TYPES = {int, float}
+_DOT = getattr(math, "sumprod", None) or (lambda a, b: math.fsum(map(operator.mul, a, b)))
 
 
 @dataclass(frozen=True, slots=True)
 class Embedding:
     space: str = field(repr=False)
     values: tuple[float, ...] = field(repr=False)
+    _unit_cache: tuple[float, ...] | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         if not isinstance(self.space, str) or not self.space.strip():
             raise ValueError("Embedding space must be nonempty")
         try:
-            values = tuple(self.values)
-            valid = all(type(x) in (int, float) and math.isfinite(x) for x in values)
+            values = self.values if type(self.values) is tuple else tuple(self.values)
+            valid = bool(values) and set(map(type, values)) <= _NUM_TYPES and all(map(math.isfinite, values))
         except (TypeError, OverflowError):
             raise ValueError("Invalid embedding values") from None
         if not valid or not any(values):
             raise ValueError("Embedding must be finite and have nonzero norm")
+        object.__setattr__(self, "space", str.__str__(self.space))
         object.__setattr__(self, "values", values)
 
     def _unit(self) -> tuple[float, ...]:
+        cached = self._unit_cache
+        if cached is not None:
+            return cached
         scale = max(map(abs, self.values))
         scaled = [x / scale for x in self.values]
         norm = math.hypot(*scaled)
-        return tuple(x / norm + 0.0 for x in scaled)
+        unit = tuple(x / norm + 0.0 for x in scaled)
+        object.__setattr__(self, "_unit_cache", unit)
+        return unit
 
 
 def _cosine(unit: tuple[float, ...], other) -> float:
     if len(unit) != len(other):
         raise ValueError("Embedding dimensions must match")
-    dot = 1.0 if type(other) is tuple and unit == other else math.fsum(map(operator.mul, unit, other))
+    dot = 1.0 if type(other) is tuple and unit == other else _DOT(unit, other)
     return max(-1.0, min(1.0, dot)) if abs(dot) > _EPS else 0.0
 
 

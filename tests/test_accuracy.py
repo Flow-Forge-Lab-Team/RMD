@@ -35,9 +35,9 @@ class AccuracyTests(unittest.TestCase):
     def test_offline_baseline(self):
         report = accuracy.report()
         self.assertIn("10 collections, 1130 queries", report)
-        self.assertIn("overall: macro recall@5", report)
-        self.assertIn("first-hit accuracy", report)
-        self.assertIn("overall false positives: 410/430", report)
+        self.assertIn("overall: macro recall@5 99.57%, first-hit accuracy 687/700", report)
+        self.assertIn("overall false positives: 248/430", report)
+        self.assertIn("other collection false positives: 0/10", report)
         self.assertIn("forbidden hits: 0", report)
         for family in ("paraphrase", "near match", "exact code", "both locations", "absent code",
                        "missing attribute", "inactive", "out of scope", "other collection"):

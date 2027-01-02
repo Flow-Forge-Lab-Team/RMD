@@ -26,13 +26,22 @@ def embed(text):
     return Embedding("toy-synonyms", tuple(values))
 
 
-def populate(index, corpus):
-    for time, (key, text) in enumerate(corpus.passages.items()):
-        index.put(corpus.collection, key, text, timestamp=time, embedding=embed(text))
-    index.put(corpus.collection, "old", corpus.archived, status="archived",
-              timestamp=100, embedding=embed(corpus.archived))
-    index.put(corpus.collection, "private", corpus.restricted,
-              timestamp=100, embedding=embed(corpus.restricted))
+def populate(index, corpus, embed=embed):
+    rows = [
+        (key, text, time, "active", embed(text))
+        for time, (key, text) in enumerate(corpus.passages.items())
+    ]
+    rows.append(("old", corpus.archived, 100, "archived", embed(corpus.archived)))
+    rows.append(("private", corpus.restricted, 101, "active", embed(corpus.restricted)))
+    index.put_many(corpus.collection, rows)
+
+
+def check_hits(corpus, hits, label):
+    for hit in hits:
+        if hit.collection != corpus.collection or corpus.passages.get(hit.source_id) != hit.text:
+            raise ValueError(f"{label}: forbidden hit {hit.collection}/{hit.source_id}")
+    if len({hit.text for hit in hits}) != len(hits):
+        raise ValueError(f"{label}: duplicate text")
 
 
 @dataclass
@@ -68,12 +77,7 @@ def evaluate(index, corpora, mode, threshold):
                 query_embedding=None if mode == "keyword" else embed(query),
                 eligible_ids=scope, min_similarity=threshold,
             )
-            for hit in hits:
-                if (hit.collection != corpus.collection
-                        or corpus.passages.get(hit.source_id) != hit.text):
-                    raise ValueError(f"{mode} {query}: forbidden hit {hit.collection}/{hit.source_id}")
-            if len({hit.text for hit in hits}) != len(hits):
-                raise ValueError(f"{mode} {query}: duplicate text")
+            check_hits(corpus, hits, f"{mode} {query}")
             ids = [hit.source_id for hit in hits]
             total.add(ids, relevant)
             if relevant:

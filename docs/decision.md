@@ -20,7 +20,7 @@ result = decide("How should invoices be delivered?", selected,
 assert result == Recommendation("answer", ("original",))
 ```
 
-The host chooses the business date. RMD excludes future passages before calling the function. An omitted effective date makes a passage immediately eligible. The host handles expiry and supersession. Ambiguous IDs or blank text in eligible input raise `ValueError`.
+The host chooses the business date (`datetime.date`, not `datetime`). RMD excludes future passages before calling the function. An omitted effective date makes a passage immediately eligible. The host handles expiry and supersession. Ambiguous IDs, non-string text or blank text in eligible input raise `ValueError`.
 
 ## Callback contract
 

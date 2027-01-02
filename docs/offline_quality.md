@@ -92,9 +92,9 @@ still pass independently.
 
 | Mode | Macro recall@5 | First-hit accuracy | Unanswerable false positives | Forbidden hits |
 | --- | ---: | ---: | ---: | ---: |
-| Keyword | 85.71% | 22/28 | 4/10 | 0 |
+| Keyword | 85.71% | 22/28 | 2/10 | 0 |
 | Semantic-only | 82.14% | 21/28 | 0/10 | 0 |
-| Hybrid | 100.00% | 24/28 | 4/10 | 0 |
+| Hybrid | 100.00% | 24/28 | 2/10 | 0 |
 
 The report also breaks down recall and first-hit accuracy by query family.
 Both average over answerable queries only. Each query contributes its fraction

@@ -13,6 +13,9 @@ class ScaleTests(unittest.TestCase):
         self.assertEqual(report["full"]["ids"], ["43", "28", "87", "19", "42"])
         self.assertTrue(all(int(key) < 10 for key in report["tenth"]["ids"]))
         self.assertGreater(report["database_bytes"], 0)
+        batched = benchmark(100, 2, batch=True, min_similarity=0.5)
+        self.assertEqual(batched["full"]["ids"], report["full"]["ids"])
+        self.assertEqual(batched["keyword"]["ids"], ["0"])
 
     def test_warmup_excluded_and_nearest_rank(self):
         with patch("examples.sqlite_scale.perf_counter", side_effect=[0, 10, 11, 12, 13, 16]):

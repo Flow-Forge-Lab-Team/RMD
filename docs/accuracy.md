@@ -32,12 +32,12 @@ Local source IDs deliberately repeat across collections.
   An active restricted ID is outside scope. Each collection also asks about
   an exact code stored in another collection in the same index.
 
-The baseline scores 680/700 first hits (97.14%), 98.29% macro recall@5,
-410/430 false positives (95.35%) and zero forbidden hits. Absent codes share
-a prefix with local codes and foreign codes share a number. Missing attributes
-share equipment terms. Keyword matches can still return local results below
-the semantic threshold. A local match for a foreign code is a false positive.
-Returning the foreign source itself would fail the run.
+The baseline scores 687/700 first hits (98.14%), 99.57% macro recall@5,
+248/430 false positives (57.67%) and zero forbidden hits. Foreign codes produce
+0/10 false positives and absent codes produce 48/200 (from toy vector hash
+collisions). Missing attributes share equipment terms and still return local
+keyword matches below the semantic threshold. Returning a foreign source itself
+would fail the run.
 
 ## Supplying embeddings
 

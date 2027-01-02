@@ -30,13 +30,15 @@ def decide(
 ) -> Recommendation | Abstention:
     if decision_fn is None:
         return Abstention("unavailable")
+    if type(as_of) is not date:
+        raise TypeError("as_of must be a date")
     selected: dict[str, Evidence] = {}
     for item in evidence:
         if item.effective_from is not None and item.effective_from > as_of:
             continue
         if type(item.source_id) is not str or not item.source_id.strip() or item.source_id in selected:
             raise ValueError("Evidence requires unique, nonblank string IDs")
-        if not item.text.strip():
+        if type(item.text) is not str or not item.text.strip():
             raise ValueError("Evidence requires nonblank text")
         selected[item.source_id] = item
     if not selected:
