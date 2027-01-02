@@ -152,6 +152,37 @@ class InstalledSearch(unittest.TestCase):
             self.assertEqual(actual, expected)
             self.assertIn("a1", [h.source_id for h in actual])
 
+    def test_recent_unembedded_exact_code_parity(self):
+        qvec = Embedding("d2", (1.0, 0.0))
+        sim_08 = Embedding("d2", (0.8, 0.6))
+        self.index.put_many("refs", [
+            (str(i), f"Ref AB-23 quote {i}", i, "active", sim_08) for i in range(5)
+        ] + [
+            ("6", "The revised quote on AB-23", 100, "active", None),
+        ])
+        self.index.put_many("tied", [
+            ("unembedded", "Ref AB-23 quote", 10, "active", None),
+            ("embedded", "Other AB-23 quote", 10, "active", sim_08),
+        ])
+        self.index.put_many("subthresh", [
+            ("relevant", "Clean brass kettle lid", 1, "active", Embedding("d2", (0.36, 0.932952303175248))),
+            ("newer", "Polish copper kettle spout", 9, "active", Embedding("d2", (0.12, 0.9927738916792685))),
+        ])
+        with SQLiteIndex(self.db) as baseline:
+            for col, query, opts, expected_ids in (
+                ("refs", "AB-23 quote", dict(query_embedding=qvec, recency=True), ["6", "4", "3", "2", "1"]),
+                ("refs", "AB-23 quote", dict(query_embedding=qvec, recency=False), ["0", "1", "2", "3", "4"]),
+                ("tied", "AB-23 quote", dict(query_embedding=qvec, recency=True), ["embedded", "unembedded"]),
+                ("tied", "AB-23 quote", dict(query_embedding=qvec, recency=False), ["embedded", "unembedded"]),
+                ("subthresh", "boil water kettle", dict(query_embedding=qvec, min_similarity=0.6, recency=True),
+                 ["relevant", "newer"]),
+            ):
+                expected = baseline.search(col, query, **opts)
+                self.assertEqual([h.source_id for h in expected], expected_ids, (col, opts))
+                with patch("rmd.sqlite_index.rank", side_effect=AssertionError("unexpected fallback")):
+                    actual = self.index.search(col, query, **opts)
+                self.assertEqual(actual, expected, (col, opts))
+
     def test_fallback_and_refresh(self):
         index = self.index
         index.put("lab", "a", "lamp", embedding=Embedding("v", (1, 0)))
